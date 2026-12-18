@@ -139,7 +139,8 @@ class Client {
                     payload
                 });
 
-                if (this.context.state.sharedData.state === 'service.reloadingModules') {
+                if (this.isReloadingModules) {
+                    this.isReloadingModules = false;
                     this.context.dispatch({
                         type: 'SET_STATE',
                         payload: 'service.modulesReloaded'
@@ -291,6 +292,19 @@ class Client {
                 this.handleCanLaunchModules(event.payload);
             }
         }
+    }
+
+    reloadModules() {
+        this.isReloadingModules = true;
+        this.context.dispatch({
+            type: 'SET_STATE',
+            payload: 'service.reloadingModules'
+        });
+        this.send({
+            type: Events.GetModules,
+            payload: true
+        });
+        this.checkForUpdate();
     }
 
     checkForUpdate() {

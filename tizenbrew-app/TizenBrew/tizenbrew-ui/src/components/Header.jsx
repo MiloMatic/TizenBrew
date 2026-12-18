@@ -52,15 +52,7 @@ export default function Header() {
 
     function handleReloadModules() {
         if (!state?.client) return;
-        dispatch({
-            type: 'SET_STATE',
-            payload: 'service.reloadingModules'
-        });
-        state.client.send({
-            type: Events.GetModules,
-            payload: true
-        });
-        state.client.checkForUpdate();
+        state.client.reloadModules();
     }
 
     function handleInstallUpdate() {
