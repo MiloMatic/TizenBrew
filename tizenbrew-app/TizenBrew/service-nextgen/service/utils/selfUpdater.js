@@ -18,11 +18,11 @@ const CMD_WRTE = 0x45545257; // 'WRTE'
 const CMD_CLSE = 0x45534c43; // 'CLSE'
 
 function allocBuf(size) {
-    return typeof Buffer.alloc === 'function' ? Buffer.alloc(size) : new Buffer(size);
+    return new Buffer(size);
 }
 
 function bufFromString(str) {
-    return typeof Buffer.from === 'function' ? Buffer.from(str, 'utf8') : new Buffer(str, 'utf8');
+    return new Buffer(str, 'utf8');
 }
 
 function delay(ms) {
@@ -149,34 +149,38 @@ class SimpleSdbClient {
 
             socket.once('error', fail);
             socket.once('connect', () => {
-                clearTimeout(connectTimer);
-                socket.removeListener('error', fail);
                 try {
-                    socket.setNoDelay(true);
-                } catch (e) {}
+                    clearTimeout(connectTimer);
+                    socket.removeListener('error', fail);
+                    try {
+                        socket.setNoDelay(true);
+                    } catch (e) {}
 
-                socket.on('data', (chunk) => this._onData(chunk));
-                socket.on('error', (err) => {
-                    this.error = err;
-                    this._flushWaiters(err);
-                });
-                socket.on('close', () => {
-                    this.closed = true;
-                    this._flushWaiters(new Error('SDB connection closed by TV'));
-                });
+                    socket.on('data', (chunk) => this._onData(chunk));
+                    socket.on('error', (err) => {
+                        this.error = err;
+                        this._flushWaiters(err);
+                    });
+                    socket.on('close', () => {
+                        this.closed = true;
+                        this._flushWaiters(new Error('SDB connection closed by TV'));
+                    });
 
-                this._sendFrame(CMD_CNXN, SDB_VERSION, SDB_MAX_DATA, bufFromString('host::tizenbrew\0'));
-                this._readFrame(10000).then(frame => {
-                    if (frame.cmd === CMD_AUTH) {
-                        throw new Error('SDB requested AUTH');
-                    }
-                    if (frame.cmd !== CMD_CNXN) {
-                        throw new Error(`Unexpected SDB handshake reply: 0x${frame.cmd.toString(16)}`);
-                    }
-                    this.maxData = Math.min(SDB_MAX_DATA, frame.arg1 || 4096);
-                    settled = true;
-                    resolve();
-                }).catch(fail);
+                    this._sendFrame(CMD_CNXN, SDB_VERSION, SDB_MAX_DATA, bufFromString('host::tizenbrew\0'));
+                    this._readFrame(10000).then(frame => {
+                        if (frame.cmd === CMD_AUTH) {
+                            throw new Error('SDB requested AUTH');
+                        }
+                        if (frame.cmd !== CMD_CNXN) {
+                            throw new Error(`Unexpected SDB handshake reply: 0x${frame.cmd.toString(16)}`);
+                        }
+                        this.maxData = Math.min(SDB_MAX_DATA, frame.arg1 || 4096);
+                        settled = true;
+                        resolve();
+                    }).catch(fail);
+                } catch (err) {
+                    fail(err);
+                }
             });
         });
     }
