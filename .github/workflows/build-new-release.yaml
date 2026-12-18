@@ -21,7 +21,7 @@ jobs:
           VER="${TAG#v}"
           echo "RELEASE_TAG=${TAG}" >> "$GITHUB_ENV"
           echo "RELEASE_VERSION=${VER}" >> "$GITHUB_ENV"
-          sed -i "s/version=\"[^\"]*\"/version=\"${VER}\"/" tizenbrew-app/TizenBrew/config.xml
+          sed -i '/<widget /s/version="[^"]*"/version="'"${VER}"'"/' tizenbrew-app/TizenBrew/config.xml
 
       - name: Setup Node.js 20
         uses: actions/setup-node@v4
