@@ -139,6 +139,13 @@ class Client {
                     payload
                 });
 
+                if (this.context.state.sharedData.state === 'service.reloadingModules') {
+                    this.context.dispatch({
+                        type: 'SET_STATE',
+                        payload: 'service.modulesReloaded'
+                    });
+                }
+
                 this.modules = payload;
                 this.modulesLoaded = true;
 

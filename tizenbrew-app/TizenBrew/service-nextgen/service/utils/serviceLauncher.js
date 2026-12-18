@@ -2,6 +2,7 @@
 
 const vm = require('vm');
 const fetch = require('node-fetch');
+const { resolveModuleUrl, getFetchOptions } = require('./moduleUrl.js');
 
 function startService(mdl, services) {
     let sandbox = {};
@@ -17,8 +18,11 @@ function startService(mdl, services) {
     sandbox['tizen'] = global.tizen;
     sandbox['module'] = { exports: {} };
 
-    fetch(`https://cdn.jsdelivr.net/${mdl.fullName}/${mdl.serviceFile}`)
-        .then(res => res.text())
+    fetch(resolveModuleUrl(mdl.fullName, mdl.serviceFile), getFetchOptions(mdl.fullName))
+        .then(res => {
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            return res.text();
+        })
         .then(script => {
             services.set(mdl.fullName, {
                 context: vm.createContext(sandbox),

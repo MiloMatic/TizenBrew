@@ -4,9 +4,50 @@ const CDP = require('chrome-remote-interface');
 const fetch = require('node-fetch');
 const { Events } = require('./wsCommunication.js');
 const { readConfig } = require('./configuration.js');
+const { isGitHubModule, resolveModuleUrl, getFetchOptions } = require('./moduleUrl.js');
 const WebSocket = require('ws');
 
 const modulesCache = new Map();
+
+function clearModulesCache(fullName) {
+    if (fullName) {
+        modulesCache.delete(fullName);
+    } else {
+        modulesCache.clear();
+    }
+}
+
+function getModuleScript(mdl) {
+    const cached = modulesCache.get(mdl.fullName);
+    const hasFreshVersionCache = cached && cached.version === (mdl.version || '') && !isGitHubModule(mdl.fullName);
+    if (hasFreshVersionCache) {
+        return Promise.resolve(cached.code);
+    }
+
+    if (cached && cached.launchId && cached.launchId === mdl.launchId) {
+        return Promise.resolve(cached.code);
+    }
+
+    return fetch(resolveModuleUrl(mdl.fullName, mdl.mainFile), getFetchOptions(mdl.fullName))
+        .then(res => {
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            return res.text();
+        })
+        .then(modFile => {
+            modulesCache.set(mdl.fullName, {
+                version: mdl.version || '',
+                launchId: mdl.launchId || 0,
+                code: modFile
+            });
+            return modFile;
+        })
+        .catch(err => {
+            if (cached && cached.code) {
+                return cached.code;
+            }
+            throw err;
+        });
+}
 
 function startDebugging(port, queuedEvents, clientConn, ip, mdl, inDebug, appControlData, isAnotherApp, attempts) {
     if (!attempts) attempts = 1;
@@ -18,33 +59,20 @@ function startDebugging(port, queuedEvents, clientConn, ip, mdl, inDebug, appCon
 
             client.on('Runtime.executionContextCreated', (msg) => {
                 if (!mdl.evaluateScriptOnDocumentStart && mdl.name !== '') {
-                    const cache = modulesCache.get(mdl.fullName);
-                    if (cache) {
-                        client.Runtime.evaluate({ expression: cache, contextId: msg.context.id });
-                    } else {
-                        fetch(`https://cdn.jsdelivr.net/${mdl.fullName}/${mdl.mainFile}`).then(res => res.text()).then(modFile => {
-                            modulesCache.set(mdl.fullName, modFile);
-                            client.Runtime.evaluate({ expression: modFile, contextId: msg.context.id });
-                        }).catch(e => {
-                            client.Runtime.evaluate({ expression: `alert("Failed to load module: '${mdl.fullName}'. Please relaunch TizenBrew to try again.")`, contextId: msg.context.id });
-                        });
-                    }
+                    getModuleScript(mdl).then(modFile => {
+                        client.Runtime.evaluate({ expression: modFile, contextId: msg.context.id });
+                    }).catch(() => {
+                        client.Runtime.evaluate({ expression: `alert("Failed to load module: '${mdl.fullName}'. Please relaunch TizenBrew to try again.")`, contextId: msg.context.id });
+                    });
                 } else if (mdl.name !== '' && mdl.evaluateScriptOnDocumentStart) {
-                    const cache = modulesCache.get(mdl.fullName);
                     const clientConnection = clientConn.get('wsConn');
-                    if (cache) {
-                        client.Page.addScriptToEvaluateOnNewDocument({ expression: cache });
+                    getModuleScript(mdl).then(modFile => {
                         sendClientInformation(clientConn, clientConnection.Event(Events.LaunchModule, mdl.name));
-                    } else {
-                        fetch(`https://cdn.jsdelivr.net/${mdl.fullName}/${mdl.mainFile}`).then(res => res.text()).then(modFile => {
-                            modulesCache.set(mdl.fullName, modFile);
-                            sendClientInformation(clientConn, clientConnection.Event(Events.LaunchModule, mdl.name));
-                            client.Page.addScriptToEvaluateOnNewDocument({ expression: modFile });
-                        }).catch(e => {
-                            sendClientInformation(clientConn, clientConnection.Event(Events.LaunchModule, mdl.name));
-                            client.Page.addScriptToEvaluateOnNewDocument({ expression: `alert("Failed to load module: '${mdl.fullName}'. Please relaunch TizenBrew to try again.")` });
-                        });
-                    }
+                        client.Page.addScriptToEvaluateOnNewDocument({ expression: modFile });
+                    }).catch(() => {
+                        sendClientInformation(clientConn, clientConnection.Event(Events.LaunchModule, mdl.name));
+                        client.Page.addScriptToEvaluateOnNewDocument({ expression: `alert("Failed to load module: '${mdl.fullName}'. Please relaunch TizenBrew to try again.")` });
+                    });
                 }
             });
 
@@ -58,6 +86,8 @@ function startDebugging(port, queuedEvents, clientConn, ip, mdl, inDebug, appCon
 
                 mdl.fullName = '';
                 mdl.name = '';
+                mdl.version = '';
+                mdl.launchId = 0;
                 mdl.appPath = '';
                 mdl.moduleType = '';
                 mdl.packageType = '';
@@ -130,4 +160,5 @@ function sendClientInformation(clientConn, data) {
     }, 500);
 }
 
+startDebugging.clearModulesCache = clearModulesCache;
 module.exports = startDebugging;

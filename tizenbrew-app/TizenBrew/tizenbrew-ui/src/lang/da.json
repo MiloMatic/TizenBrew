@@ -2,7 +2,12 @@
     "service": {
         "alreadyRunning": "Service kører allerede.",
         "started": "Service er startet.",
-        "connected": "Service forbundet til appen."
+        "connected": "Service forbundet til appen.",
+        "reloadingModules": "Opdaterer moduler...",
+        "modulesReloaded": "Moduler opdateret."
+    },
+    "header": {
+        "reloadModules": "Opdatér moduler"
     },
     "errors": {
         "serviceDidntConnectYet": "Du kan ikke starte moduler, før tjenesten er forbundet til appen.",

@@ -10,6 +10,7 @@ module.exports.onStart = function () {
     const loadModules = require('./utils/moduleLoader.js');
     const startDebugging = require('./utils/debugger.js');
     const startService = require('./utils/serviceLauncher.js');
+    const { resolveModuleUrl, getFetchOptions } = require('./utils/moduleUrl.js');
     const { Connection, Events } = require('./utils/wsCommunication.js');
     let WebSocket;
     if (process.version === 'v4.4.3') {
@@ -29,13 +30,15 @@ module.exports.onStart = function () {
             const splittedUrl = req.url.split('/');
             const encodedModuleName = splittedUrl[2];
             const moduleName = decodeURIComponent(encodedModuleName);
-            fetch(`https://cdn.jsdelivr.net/${moduleName}/${req.url.replace(`/module/${encodedModuleName}/`, '')}`)
+            const moduleFilePath = req.url.replace(`/module/${encodedModuleName}/`, '');
+            fetch(resolveModuleUrl(moduleName, moduleFilePath), getFetchOptions(moduleName))
                 .then(fetchRes => {
+                    res.setHeader('Access-Control-Allow-Origin', '*');
+                    res.type(path.basename(moduleFilePath).split('.').slice(-1)[0].split('?')[0]);
                     return fetchRes.body.pipe(res);
                 })
-                .then(() => {
-                    res.setHeader('Access-Control-Allow-Origin', '*');
-                    res.type(path.basename(req.url.replace(`/module/${encodedModuleName}/`, '')).split('.').slice(-1)[0].split('?')[0]);
+                .catch(() => {
+                    res.status(502).send('Failed to fetch module asset');
                 });
         } else {
             res.send(deviceIP);
@@ -74,6 +77,8 @@ module.exports.onStart = function () {
 
     const currentModule = {
         name: '',
+        version: '',
+        launchId: 0,
         appPath: '',
         moduleType: '',
         packageType: '',
@@ -201,6 +206,7 @@ module.exports.onStart = function () {
                     services.set('wsConn', wsConn);
 
                     if (payload) {
+                        startDebugging.clearModulesCache();
                         loadModules().then(modules => {
                             modulesCache = modules;
                             wsConn.send(wsConn.Event(Events.GetModules, modules));
@@ -212,6 +218,8 @@ module.exports.onStart = function () {
                     const mdl = payload;
                     currentModule.fullName = mdl.fullName;
                     currentModule.name = mdl.name;
+                    currentModule.version = mdl.version || '';
+                    currentModule.launchId = Date.now();
                     currentModule.appPath = mdl.appPath;
                     currentModule.moduleType = mdl.moduleType;
                     currentModule.packageType = mdl.packageType;

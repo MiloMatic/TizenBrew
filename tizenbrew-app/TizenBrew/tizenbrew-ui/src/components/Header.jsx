@@ -1,8 +1,9 @@
-import { Cog6ToothIcon, ArchiveBoxIcon, HomeIcon, QuestionMarkCircleIcon } from '@heroicons/react/16/solid';
+import { Cog6ToothIcon, ArchiveBoxIcon, HomeIcon, QuestionMarkCircleIcon, ArrowPathIcon } from '@heroicons/react/16/solid';
 import { useFocusable } from '@noriginmedia/norigin-spatial-navigation';
 import { useEffect, useContext } from 'preact/hooks';
 import { useLocation } from 'preact-iso';
 import { GlobalStateContext } from './ClientContext.jsx';
+import { Events } from './WebSocketClient.js';
 import TBLogo from '../assets/tizenbrew.svg';
 import { useTranslation } from 'react-i18next';
 
@@ -26,9 +27,37 @@ function Button({ children, route, focus, focusKey }) {
         </button>
     );
 }
+function ActionButton({ children, onClick, title, focusKey }) {
+    const { ref, focused } = useFocusable();
+    return (
+        <button
+            ref={ref}
+            focusKey={focusKey}
+            title={title}
+            aria-label={title}
+            className={`flex items-center justify-center p-2 rounded-full bg-slate-800 hover:bg-slate-600 text-slate-100 ${focused ? 'focus' : ''}`}
+            onClick={onClick}
+        >
+            {children}
+        </button>
+    );
+}
+
 export default function Header() {
-    const { state } = useContext(GlobalStateContext);
+    const { state, dispatch } = useContext(GlobalStateContext);
     const { t } = useTranslation();
+
+    function handleReloadModules() {
+        if (!state?.client) return;
+        dispatch({
+            type: 'SET_STATE',
+            payload: 'service.reloadingModules'
+        });
+        state.client.send({
+            type: Events.GetModules,
+            payload: true
+        });
+    }
 
     return (
         <header className="inset-x-0 top-0 bg-slate-700 h-[8vh]">
@@ -54,6 +83,9 @@ export default function Header() {
                     <Button route="/" focus={true} focusKey="sn:focusable-item-1">
                         <HomeIcon className="h-[4vh] w-[2vw]" />
                     </Button>
+                    <ActionButton onClick={handleReloadModules} title={t('header.reloadModules')}>
+                        <ArrowPathIcon className="h-[4vh] w-[2vw]" />
+                    </ActionButton>
                     <Button route="/settings">
                         <Cog6ToothIcon className="h-[4vh] w-[2vw]" />
                     </Button>

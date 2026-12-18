@@ -2,7 +2,12 @@
     "service": {
         "alreadyRunning": "Service is already running.",
         "started": "Service started.",
-        "connected": "Service connected to the app."
+        "connected": "Service connected to the app.",
+        "reloadingModules": "Reloading modules...",
+        "modulesReloaded": "Modules reloaded."
+    },
+    "header": {
+        "reloadModules": "Reload Modules"
     },
     "errors": {
         "serviceDidntConnectYet": "You can't launch modules while the service hasn't connected to the app yet.",

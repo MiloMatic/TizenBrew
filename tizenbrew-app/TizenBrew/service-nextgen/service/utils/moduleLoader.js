@@ -1,13 +1,17 @@
 const { readConfig } = require('./configuration.js');
 const fetch = require('node-fetch');
+const { resolveModuleUrl, getFetchOptions } = require('./moduleUrl.js');
 
 function loadModules() {
     const config = readConfig();
     const modules = config.modules;
 
     const modulePromises = modules.map(module => {
-        return fetch(`https://cdn.jsdelivr.net/${module}/package.json`)
-            .then(res => res.json())
+        return fetch(resolveModuleUrl(module, 'package.json'), getFetchOptions(module))
+            .then(res => {
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                return res.json();
+            })
             .then(moduleJson => {
                 console
                 let moduleData;
