@@ -131,10 +131,12 @@ function AppShell() {
             />
             <Toast toast={state.toast} />
             <LaunchingOverlay module={state.sharedData.launchingModule} />
-            <Modal
-                modal={state.modal}
-                onClose={() => dispatch({ type: 'CLOSE_MODAL' })}
-            />
+            {state.modal && (
+                <Modal
+                    modal={state.modal}
+                    onClose={() => dispatch({ type: 'CLOSE_MODAL' })}
+                />
+            )}
         </div>
     );
 }
@@ -156,6 +158,11 @@ function startService(context) {
     } catch (e) {
         return;
     }
+
+    const earlyMessages = [];
+    testWS.onmessage = (event) => {
+        earlyMessages.push(event);
+    };
 
     testWS.onerror = () => {
         try {
@@ -187,7 +194,6 @@ function startService(context) {
     };
 
     testWS.onopen = () => {
-        try { testWS.close(); } catch (e) {}
         context.dispatch({
             type: 'SET_STATE',
             payload: 'service.alreadyRunning'
@@ -195,7 +201,7 @@ function startService(context) {
 
         context.dispatch({
             type: 'SET_CLIENT',
-            payload: new Client(context)
+            payload: new Client(context, testWS, earlyMessages)
         });
     };
 }

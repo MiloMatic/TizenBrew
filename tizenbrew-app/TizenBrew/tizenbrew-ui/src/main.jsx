@@ -5,10 +5,7 @@ import { GlobalStateProvider } from './components/ClientContext.jsx';
 import { init } from '@noriginmedia/norigin-spatial-navigation';
 
 init({
-    debug: false,
-    visualDebug: false,
-    throttle: 0,
-    throttleKeypresses: false
+    useGetBoundingClientRect: true
 });
 
 window.shouldDisableAutoLaunch = false;

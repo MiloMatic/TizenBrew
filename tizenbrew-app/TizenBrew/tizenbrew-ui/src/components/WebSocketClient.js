@@ -25,9 +25,15 @@ function registerModuleKeys(keys) {
 }
 
 class Client {
-    constructor(context) {
+    constructor(context, existingSocket, earlyMessages) {
         this.context = context;
-        this.socket = new WebSocket('ws://localhost:8081');
+        this.pendingEvents = [];
+        this.modulesLoaded = false;
+        this.modules = [];
+        this.isReloadingModules = false;
+        this.checkedForUpdate = false;
+
+        this.socket = existingSocket || new WebSocket('ws://localhost:8081');
         this.socket.onopen = this.onOpen.bind(this);
         this.socket.onmessage = this.onMessage.bind(this);
         this.socket.onclose = () => {
@@ -39,11 +45,15 @@ class Client {
                 if (typeof tizen !== 'undefined') location.reload();
             } catch (e) {}
         };
-        this.pendingEvents = [];
-        this.modulesLoaded = false;
-        this.modules = [];
-        this.isReloadingModules = false;
-        this.checkedForUpdate = false;
+
+        if (existingSocket && existingSocket.readyState === WebSocket.OPEN) {
+            this.onOpen();
+            if (Array.isArray(earlyMessages) && earlyMessages.length > 0) {
+                for (let i = 0; i < earlyMessages.length; i++) {
+                    this.onMessage(earlyMessages[i]);
+                }
+            }
+        }
     }
 
     onOpen() {
