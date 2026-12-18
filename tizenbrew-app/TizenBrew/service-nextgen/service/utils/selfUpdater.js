@@ -2,6 +2,7 @@
 
 const net = require('net');
 const fetch = require('node-fetch');
+const { getAgent } = require('./moduleUrl.js');
 
 const REPO = 'MiloMatic/TizenBrew';
 const SDB_HOST = '127.0.0.1';
@@ -41,6 +42,7 @@ function compareVersions(a, b) {
 function checkForUpdate(currentVersion) {
     const url = `https://api.github.com/repos/${REPO}/releases/latest?_tb=${Date.now()}`;
     return fetch(url, {
+        agent: getAgent,
         headers: {
             'User-Agent': 'TizenBrew-SelfUpdater',
             'Accept': 'application/vnd.github+json',
@@ -340,6 +342,7 @@ function installUpdate(downloadUrl, onStatus) {
 
     report('downloading');
     return fetch(downloadUrl, {
+        agent: getAgent,
         headers: {
             'User-Agent': 'TizenBrew-SelfUpdater',
             'Cache-Control': 'no-cache'

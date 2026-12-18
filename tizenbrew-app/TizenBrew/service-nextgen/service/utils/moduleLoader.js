@@ -60,7 +60,7 @@ function loadModules() {
                     keys: [],
                     moduleType: moduleMetadata.type,
                     packageType: 'app',
-                    description: `Unknown module ${module}. Please check the module name and try again.`
+                    description: `Unknown module ${module}. Unsupported packageType.`
                 }
 
                 return moduleData;
@@ -86,7 +86,7 @@ function loadModules() {
                     keys: [],
                     moduleType: moduleMetadata.type,
                     packageType: 'app',
-                    description: `Unknown module ${module}. Please check the module name and try again.`
+                    description: `Unknown module ${module}. (${e && e.message ? e.message : 'Network or parse error'})`
                 }
             });
     });

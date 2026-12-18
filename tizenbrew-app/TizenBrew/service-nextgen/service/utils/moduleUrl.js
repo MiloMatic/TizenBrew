@@ -1,5 +1,20 @@
 "use strict";
 
+const http = require('http');
+const https = require('https');
+
+const httpAgent = new http.Agent();
+const httpsAgent = new https.Agent({
+    rejectUnauthorized: false
+});
+
+function getAgent(parsedUrl) {
+    if (parsedUrl && parsedUrl.protocol === 'http:') {
+        return httpAgent;
+    }
+    return httpsAgent;
+}
+
 function isGitHubModule(moduleFullName) {
     return typeof moduleFullName === 'string' && moduleFullName.indexOf('gh/') === 0;
 }
@@ -52,17 +67,21 @@ function resolveModuleUrl(moduleFullName, filePath, options) {
 function getFetchOptions(moduleFullName) {
     if (isGitHubModule(moduleFullName)) {
         return {
+            agent: getAgent,
             headers: {
                 'Cache-Control': 'no-cache, no-store, must-revalidate',
                 'Pragma': 'no-cache'
             }
         };
     }
-    return {};
+    return {
+        agent: getAgent
+    };
 }
 
 module.exports = {
     isGitHubModule,
     resolveModuleUrl,
-    getFetchOptions
+    getFetchOptions,
+    getAgent
 };

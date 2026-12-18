@@ -82,11 +82,9 @@ class Client {
                     tizenDebug: Boolean(payload && payload.tizenDebug)
                 };
 
-                const state = this.context.state;
-                state.sharedData.debugStatus = normalizedPayload;
                 this.context.dispatch({
-                    type: 'SET_SHARED_DATA',
-                    payload: state.sharedData
+                    type: 'SET_DEBUG_STATUS',
+                    payload: normalizedPayload
                 });
 
                 if (!normalizedPayload.rwiDebug && !normalizedPayload.webDebug && !normalizedPayload.tizenDebug) {
