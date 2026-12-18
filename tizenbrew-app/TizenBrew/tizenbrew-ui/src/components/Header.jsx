@@ -1,6 +1,6 @@
 import { Cog6ToothIcon, ArchiveBoxIcon, HomeIcon, QuestionMarkCircleIcon, ArrowPathIcon, ArrowDownTrayIcon } from '@heroicons/react/16/solid';
 import { useFocusable } from '@noriginmedia/norigin-spatial-navigation';
-import { useEffect, useContext } from 'preact/hooks';
+import { useEffect, useContext, useState } from 'preact/hooks';
 import { useLocation } from 'preact-iso';
 import { GlobalStateContext } from './ClientContext.jsx';
 import { Events } from './WebSocketClient.js';
@@ -46,9 +46,28 @@ function ActionButton({ children, onClick, title, focusKey, className }) {
 export default function Header() {
     const { state, dispatch } = useContext(GlobalStateContext);
     const { t } = useTranslation();
+    const [fading, setFading] = useState(false);
     const updateInfo = state?.sharedData?.updateInfo;
     const updateStatus = state?.sharedData?.updateStatus;
     const isUpdating = Boolean(updateStatus && ['downloading', 'uploading', 'installing'].includes(updateStatus.status));
+    const stateKey = state?.sharedData?.state;
+    const hiddenStates = ['service.alreadyRunning', 'service.started', 'service.connected'];
+    const showStatusPill = Boolean(stateKey && !hiddenStates.includes(stateKey));
+
+    useEffect(() => {
+        setFading(false);
+        if (stateKey === 'service.modulesReloaded') {
+            const fadeTimer = setTimeout(() => setFading(true), 2500);
+            const clearTimer = setTimeout(() => {
+                dispatch({ type: 'SET_STATE', payload: null });
+                setFading(false);
+            }, 3000);
+            return () => {
+                clearTimeout(fadeTimer);
+                clearTimeout(clearTimer);
+            };
+        }
+    }, [stateKey]);
 
     function handleReloadModules() {
         if (!state?.client) return;
@@ -85,10 +104,12 @@ export default function Header() {
                 <div className="hidden lg:flex lg:gap-x-12">
                     <div className="mx-auto max-w-[30vw] h-[2.5vh]">
                         <div className="hidden sm:mb-8 sm:flex sm:justify-center">
-                            <div className="relative rounded-full px-3 py-1 text-xl text-gray-200 ring-1 ring-gray-900/10 hover:ring-gray-900/20">
-                                {t(state?.sharedData?.state || '...')}
-                                {state?.sharedData?.updateStatus?.detail && isUpdating ? ` (${state.sharedData.updateStatus.detail})` : ''}
-                            </div>
+                            {showStatusPill && (
+                                <div className={`relative rounded-full px-3 py-1 text-xl text-gray-200 ring-1 ring-gray-900/10 hover:ring-gray-900/20 transition-opacity duration-500 ${fading ? 'opacity-0' : 'opacity-100'}`}>
+                                    {t(stateKey)}
+                                    {state?.sharedData?.updateStatus?.detail && isUpdating ? ` (${state.sharedData.updateStatus.detail})` : ''}
+                                </div>
+                            )}
                         </div>
                     </div>
                 </div>
