@@ -193,6 +193,9 @@ class Client {
 
                 this.modules = payload;
                 this.modulesLoaded = true;
+                if (typeof window.__TM_MARK_HEALTHY__ === 'function') {
+                    window.__TM_MARK_HEALTHY__();
+                }
 
                 this.send({
                     type: Events.Ready
