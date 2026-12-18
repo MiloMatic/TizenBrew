@@ -134,7 +134,7 @@ function startDebugging(port, queuedEvents, clientConn, ip, mdl, inDebug, appCon
                 } else return;
             }
             attempts++;
-            setTimeout(() => startDebugging(port, queuedEvents, clientConn, ip, mdl, inDebug, appControlData, isAnotherApp, attempts), 750)
+            setTimeout(() => startDebugging(port, queuedEvents, clientConn, ip, mdl, inDebug, appControlData, isAnotherApp, attempts), 250)
         });
     } catch (e) {
         if (attempts >= 15) {
@@ -157,7 +157,7 @@ function sendClientInformation(clientConn, data) {
     }
     setTimeout(() => {
         clientConnection.send(data);
-    }, 500);
+    }, 100);
 }
 
 startDebugging.clearModulesCache = clearModulesCache;

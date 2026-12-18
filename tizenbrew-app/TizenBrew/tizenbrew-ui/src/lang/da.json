@@ -10,12 +10,12 @@
         "reloadModules": "Opdatér moduler"
     },
     "update": {
-        "available": "Opdatér TizenBrew til v{{version}}",
-        "confirm": "Opdatér TizenBrew til v{{version}}? Appen lukker under installationen.",
-        "downloading": "Downloader TizenBrew-opdatering...",
+        "available": "Opdatér TizenMilo til v{{version}}",
+        "confirm": "Opdatér TizenMilo til v{{version}}? Appen lukker under installationen.",
+        "downloading": "Downloader TizenMilo-opdatering...",
         "uploading": "Overfører opdatering til TV...",
-        "installing": "Installerer TizenBrew-opdatering...",
-        "completed": "Opdatering installeret! Genstart TizenBrew.",
+        "installing": "Installerer TizenMilo-opdatering...",
+        "completed": "Opdatering installeret! Genstart TizenMilo.",
         "failed": "Opdatering fejlede: {{error}}"
     },
     "errors": {
@@ -36,11 +36,11 @@
     },
     "settings": {
         "autolaunch": "Automatisk Start Indstillinger",
-        "autolaunchDesc": "Start dit yndlingsmodul automatisk, når du starter TizenBrew.",
+        "autolaunchDesc": "Start dit yndlingsmodul automatisk, når du starter TizenMilo.",
         "autolaunchService": "Automatisk Start Indstillinger for tjenester",
-        "autolaunchServiceDesc": "Start din yndlingstjeneste automatisk, når du starter TizenBrew.",
+        "autolaunchServiceDesc": "Start din yndlingstjeneste automatisk, når du starter TizenMilo.",
         "useragent": "User-Agent Indstillinger",
-        "useragentDesc": "Ændr User-Agent for TizenBrew-moduler for at opnå nogle funktioner, som f.eks. at fikse UI'en i TizenTube.",
+        "useragentDesc": "Ændr User-Agent for TizenMilo-moduler for at opnå nogle funktioner, som f.eks. at fikse UI'en i TizenTube.",
         "enableAutolaunchPrompt": "Vil du indstille {{packageName}} til at starte automatisk ved opstart?",
         "disableAutolaunchPrompt": "Ønsker du at deaktivere Automatisk Start?",
         "disableAutolaunch": "Deaktiver Automatisk Start",

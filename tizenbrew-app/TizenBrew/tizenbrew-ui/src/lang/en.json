@@ -10,12 +10,12 @@
         "reloadModules": "Reload Modules"
     },
     "update": {
-        "available": "Update TizenBrew to v{{version}}",
-        "confirm": "Update TizenBrew to v{{version}}? The app will close during installation.",
-        "downloading": "Downloading TizenBrew update...",
+        "available": "Update TizenMilo to v{{version}}",
+        "confirm": "Update TizenMilo to v{{version}}? The app will close during installation.",
+        "downloading": "Downloading TizenMilo update...",
         "uploading": "Uploading update to TV...",
-        "installing": "Installing TizenBrew update...",
-        "completed": "Update installed! Relaunch TizenBrew.",
+        "installing": "Installing TizenMilo update...",
+        "completed": "Update installed! Relaunch TizenMilo.",
         "failed": "Update failed: {{error}}"
     },
     "errors": {
@@ -36,11 +36,11 @@
     },
     "settings": {
         "autolaunch": "Autolaunch Settings",
-        "autolaunchDesc": "Launch your favorite module automatically when you launch TizenBrew.",
+        "autolaunchDesc": "Launch your favorite module automatically when you launch TizenMilo.",
         "autolaunchService": "Autolaunch Settings for services",
-        "autolaunchServiceDesc": "Launch your favorite service automatically when you launch TizenBrew.",
+        "autolaunchServiceDesc": "Launch your favorite service automatically when you launch TizenMilo.",
         "useragent": "User-Agent Settings",
-        "useragentDesc": "Change the User-Agent of TizenBrew modules for some effects like fixing the UI in TizenTube.",
+        "useragentDesc": "Change the User-Agent of TizenMilo modules for some effects like fixing the UI in TizenTube.",
         "enableAutolaunchPrompt": "Do you want to set {{packageName}} to launch on start?",
         "disableAutolaunchPrompt": "Do you want to disable autolaunch?",
         "disableAutolaunch": "Disable Autolaunch",

@@ -137,7 +137,7 @@ module.exports.onStart = function () {
                 if (dataString.includes('debug')) {
                     const port = Number(dataString.substr(dataString.indexOf(':') + 1, 6).replace(' ', ''));
                     startDebugging(port, queuedEvents, services, ip, mdl, inDebug, appControlData, false);
-                    setTimeout(() => adbClient._stream.end(), 1000);
+                    setTimeout(() => adbClient._stream.end(), 200);
                 }
             });
         });
@@ -199,7 +199,7 @@ module.exports.onStart = function () {
                 case Events.ReLaunchInDebug: {
                     setTimeout(() => {
                         createAdbConnection(payload.tvIP, currentModule);
-                    }, 1000);
+                    }, 200);
                     break;
                 }
                 case Events.GetModules: {
