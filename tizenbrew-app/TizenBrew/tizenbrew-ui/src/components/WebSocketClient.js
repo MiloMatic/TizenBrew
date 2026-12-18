@@ -15,21 +15,46 @@ const Events = {
     InstallUpdate: 12
 };
 
+function registerModuleKeys(keys) {
+    if (!Array.isArray(keys)) return;
+    try {
+        for (let i = 0; i < keys.length; i++) {
+            tizen.tvinputdevice.registerKey(keys[i]);
+        }
+    } catch (e) {}
+}
+
 class Client {
     constructor(context) {
         this.context = context;
         this.socket = new WebSocket('ws://localhost:8081');
         this.socket.onopen = this.onOpen.bind(this);
         this.socket.onmessage = this.onMessage.bind(this);
-        this.socket.onerror = () => location.reload();
+        this.socket.onclose = () => {
+            this.context.dispatch({ type: 'SET_CONNECTED', payload: false });
+        };
+        this.socket.onerror = () => {
+            this.context.dispatch({ type: 'SET_CONNECTED', payload: false });
+            try {
+                if (typeof tizen !== 'undefined') location.reload();
+            } catch (e) {}
+        };
         this.pendingEvents = [];
         this.modulesLoaded = false;
         this.modules = [];
+        this.isReloadingModules = false;
+        this.checkedForUpdate = false;
     }
 
     onOpen() {
-        const data = tizen.application.getCurrentApplication().getRequestedAppControl().appControl.data;
-        if (data.length > 0 && data[0].value.length > 0) {
+        this.context.dispatch({ type: 'SET_CONNECTED', payload: true });
+
+        let data = [];
+        try {
+            data = tizen.application.getCurrentApplication().getRequestedAppControl().appControl.data || [];
+        } catch (e) {}
+
+        if (data.length > 0 && data[0].value && data[0].value.length > 0) {
             // TizenBrew allows other apps to launch a specific module outside of the TizenBrew app.
             try {
                 const parsedData = JSON.parse(data[0].value[0]);
@@ -63,7 +88,12 @@ class Client {
     }
 
     onMessage(event) {
-        const data = JSON.parse(event.data);
+        let data;
+        try {
+            data = JSON.parse(event.data);
+        } catch (e) {
+            return;
+        }
         const { type, payload } = data;
 
         switch (type) {
@@ -102,7 +132,10 @@ class Client {
 
             case Events.CanLaunchInDebug: {
                 if (payload) {
-                    const tvIP = webapis.network.getIp();
+                    let tvIP = '127.0.0.1';
+                    try {
+                        tvIP = webapis.network.getIp();
+                    } catch (e) {}
                     this.send({
                         type: Events.ReLaunchInDebug,
                         payload: {
@@ -110,13 +143,14 @@ class Client {
                         }
                     });
 
-                    tizen.application.getCurrentApplication().exit();
+                    try {
+                        tizen.application.getCurrentApplication().exit();
+                    } catch (e) {}
                 } else if (payload === null) {
                     this.send({
                         type: Events.CanLaunchInDebug
                     });
-                }
-                else {
+                } else {
                     this.context.dispatch({
                         type: 'SET_ERROR',
                         payload: {
@@ -219,10 +253,7 @@ class Client {
                 const module = this.modules.find(mdl => mdl.fullName === payload);
 
                 if (module) {
-                    for (const key of module.keys) {
-                        tizen.tvinputdevice.registerKey(key);
-                    }
-
+                    registerModuleKeys(module.keys);
                     location.href = module.appPath;
                 }
 
@@ -232,12 +263,14 @@ class Client {
     }
 
     handleCanLaunchModules(payload) {
-        const debugStatus = this.context.state.sharedData.debugStatus;
-        debugStatus.webDebug = true;
-        debugStatus.appDebug = true;
+        const currentDebug = (this.context.state && this.context.state.sharedData && this.context.state.sharedData.debugStatus) || {};
         this.context.dispatch({
             type: 'SET_DEBUG_STATUS',
-            payload: debugStatus
+            payload: {
+                ...currentDebug,
+                webDebug: true,
+                appDebug: true
+            }
         });
 
         if (payload) {
@@ -256,9 +289,7 @@ class Client {
                     });
                     return;
                 }
-                for (const key of module.keys) {
-                    tizen.tvinputdevice.registerKey(key);
-                }
+                registerModuleKeys(module.keys);
 
                 this.send({
                     type: Events.LaunchModule,
@@ -268,12 +299,9 @@ class Client {
                 if (!module.evaluateScriptOnDocumentStart) {
                     location.href = module.appPath;
                 }
-            }
-            else if (payload.type === 'appControl') {
+            } else if (payload.type === 'appControl') {
                 const module = payload.module;
-                for (const key of module.keys) {
-                    tizen.tvinputdevice.registerKey(key);
-                }
+                registerModuleKeys(module.keys);
 
                 this.send({
                     type: Events.LaunchModule,
@@ -319,7 +347,9 @@ class Client {
     }
 
     send(data) {
-        this.socket.send(JSON.stringify(data));
+        if (this.socket && this.socket.readyState === WebSocket.OPEN) {
+            this.socket.send(JSON.stringify(data));
+        }
     }
 }
 

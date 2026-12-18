@@ -1,6 +1,8 @@
-import { useFocusable } from "@noriginmedia/norigin-spatial-navigation";
-import { useTranslation } from "react-i18next";
-import { useEffect } from "react";
+import { useContext } from 'preact/hooks';
+import { useTranslation } from 'react-i18next';
+import { GlobeAltIcon, CheckCircleIcon, ArrowUturnLeftIcon } from '@heroicons/react/16/solid';
+import { GlobalStateContext } from '../components/ClientContext.jsx';
+import FocusableCard from '../components/ui/FocusableCard.jsx';
 
 const UserAgents = [
     {
@@ -24,90 +26,166 @@ const UserAgents = [
             try {
                 apiData = JSON.parse(xhr.responseText);
             } catch (e) {
-                alert("Failed to parse API response:", e);
+                throw new Error('Failed to parse device API response');
             }
 
-            const firmware = tizen.systeminfo.getCapability("http://tizen.org/custom/sw_version"),
-                model = tizen.systeminfo.getCapability("http://tizen.org/system/model_name"),
-                chipsetModel = apiData.device.model.split('_')[1],
-                deviceName = `_TV_${chipsetModel}`,
-                newUserAgent = `${window.navigator.userAgent}, ${deviceName}/${firmware} (Samsung, ${model}, Wired)`;
-
-            return newUserAgent;
+            const firmware = tizen.systeminfo.getCapability("http://tizen.org/custom/sw_version");
+            const model = tizen.systeminfo.getCapability("http://tizen.org/system/model_name");
+            const chipsetModel = apiData.device.model.split('_')[1];
+            const deviceName = `_TV_${chipsetModel}`;
+            return `${window.navigator.userAgent}, ${deviceName}/${firmware} (Samsung, ${model}, Wired)`;
         }
     }
 ];
 
-function classNames(...classes) {
-    return classes.filter(Boolean).join(' ')
-}
+export default function UserAgentSettings() {
+    const { dispatch } = useContext(GlobalStateContext);
+    const { t } = useTranslation();
 
-function ItemBasic({ children, onClick, shouldFocus }) {
-    const { ref, focused, focusSelf } = useFocusable();
-    useEffect(() => {
-        if (focused) {
-            ref.current.scrollIntoView({
-                behavior: 'smooth',
-                block: 'center',
-                inline: 'center',
+    let activeUA = null;
+    try {
+        activeUA = localStorage.getItem('userAgent');
+    } catch (e) {}
+
+    function handleSelectUA(ua) {
+        let userAgent;
+        try {
+            userAgent = typeof ua.userAgent === 'function' ? ua.userAgent() : ua.userAgent;
+        } catch (e) {
+            dispatch({
+                type: 'SHOW_TOAST',
+                payload: {
+                    message: e.message || 'Could not detect device User-Agent.',
+                    variant: 'error'
+                }
             });
+            return;
         }
-    }, [focused, ref]);
 
-    if (shouldFocus) {
-        useEffect(() => {
-            focusSelf();
-        }, [ref]);
+        dispatch({
+            type: 'OPEN_MODAL',
+            payload: {
+                title: t(ua.name),
+                message: `${t('settings.setUaTo', { userAgent })}\n\n${t('settings.uaNegativeEffects')}`,
+                onConfirm: () => {
+                    try {
+                        localStorage.setItem('userAgent', userAgent);
+                    } catch (e) {}
+                    dispatch({
+                        type: 'OPEN_MODAL',
+                        payload: {
+                            title: t('settings.useragent'),
+                            message: t('settings.uaSetRelaunch'),
+                            isAlert: true,
+                            onConfirm: () => {
+                                try {
+                                    tizen.application.getCurrentApplication().exit();
+                                } catch (e) {}
+                            }
+                        }
+                    });
+                }
+            }
+        });
+    }
+
+    function handleResetDefault() {
+        try {
+            localStorage.removeItem('userAgent');
+        } catch (e) {}
+        dispatch({
+            type: 'OPEN_MODAL',
+            payload: {
+                title: t('settings.default'),
+                message: t('settings.uaSetRelaunch'),
+                isAlert: true,
+                onConfirm: () => {
+                    try {
+                        tizen.application.getCurrentApplication().exit();
+                    } catch (e) {}
+                }
+            }
+        });
     }
 
     return (
-        <div
-            ref={ref}
-            onClick={onClick}
-            className={classNames(
-                'relative bg-gray-900 shadow-2xl rounded-3xl p-8 ring-1 ring-gray-900/10 sm:p-10 h-[35vh] w-[20vw]',
-                focused ? 'focus' : '',
-            )}
-        >
-            {children}
-        </div>
-    );
-}
-
-export default function UserAgentSettings() {
-    const { t } = useTranslation();
-    return (
-        <div className="relative isolate lg:px-8">
-            <div className="mx-auto flex flex-wrap justify-center gap-4 top-4 relative">
-                {UserAgents.map((ua, idx) => {
-                    return (
-                        <ItemBasic key={idx} onClick={() => {
-                            const userAgent = typeof ua.userAgent === 'function' ? ua.userAgent() : ua.userAgent;
-                            if (confirm(`${t('settings.setUaTo', { userAgent: userAgent })}\n\n${t('settings.uaNegativeEffects')}`)) {
-                                localStorage.setItem('userAgent', userAgent);
-                                alert(t('settings.uaSetRelaunch'));
-                                tizen.application.getCurrentApplication().exit();
-                            }
-                        }} shouldFocus={idx === 0}>
-                            <h3 className='text-indigo-400 text-base/7 font-semibold'>
-                                {t(ua.name)}
-                            </h3>
-                            <p className='text-gray-300 mt-6 text-base/7'>
-                                {ua.worksOnTizen ? t('settings.worksOnTizen', { version: ua.worksOnTizen }) : ''}
-                            </p>
-                        </ItemBasic>
-                    )
-                })}
-                <ItemBasic onClick={() => {
-                    localStorage.removeItem('userAgent');
-                    alert(t('settings.uaSetRelaunch'));
-                    tizen.application.getCurrentApplication().exit();
-                }}>
-                    <h3 className='text-indigo-400 text-base/7 font-semibold'>
-                        {t('settings.default')}
-                    </h3>
-                </ItemBasic>
+        <section className="tm-animate-in max-w-[94vw] mx-auto">
+            <div className="mb-5">
+                <h1 className="text-[3vh] font-bold text-white tracking-tight">
+                    {t('settings.useragent')}
+                </h1>
+                <p className="text-slate-400 text-[1.95vh] mt-1">
+                    {t('settings.useragentDesc')}
+                </p>
             </div>
-        </div>
-    )
+
+            <div className="tm-grid">
+                {UserAgents.map((ua, idx) => {
+                    const isActive = typeof ua.userAgent === 'string' && activeUA === ua.userAgent;
+                    return (
+                        <div key={idx} className="tm-grid-item">
+                            <FocusableCard
+                                focusKey={`UA_ITEM_${idx}`}
+                                autoFocus={idx === 0}
+                                accentBar={isActive ? '#34d399' : '#0dc1e9'}
+                                focusHint={t('ui.pressOkSelect', { defaultValue: 'Press OK to select' })}
+                                className="h-[30vh]"
+                                onClick={() => handleSelectUA(ua)}
+                            >
+                                <div className="flex items-start justify-between mb-3">
+                                    <div className="flex items-center min-w-0 pr-2">
+                                        <div className="h-11 w-11 rounded-xl bg-cyan-500/20 border border-cyan-400/30 flex items-center justify-center text-cyan-300 mr-3 flex-shrink-0">
+                                            <GlobeAltIcon className="h-6 w-6" />
+                                        </div>
+                                        <h3 className="text-[2.1vh] font-bold text-white leading-tight">
+                                            {t(ua.name)}
+                                        </h3>
+                                    </div>
+                                    {isActive && (
+                                        <span className="flex items-center text-xs font-semibold px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 flex-shrink-0">
+                                            <CheckCircleIcon className="h-3.5 w-3.5 mr-1" />
+                                            {t('ui.active', { defaultValue: 'Active' })}
+                                        </span>
+                                    )}
+                                </div>
+                                <p className="text-slate-300 text-[1.9vh] leading-relaxed mt-1">
+                                    {ua.worksOnTizen ? t('settings.worksOnTizen', { version: ua.worksOnTizen }) : t('settings.uaNegativeEffects')}
+                                </p>
+                            </FocusableCard>
+                        </div>
+                    );
+                })}
+
+                <div className="tm-grid-item">
+                    <FocusableCard
+                        focusKey="UA_DEFAULT"
+                        accentBar={!activeUA ? '#34d399' : '#94a3b8'}
+                        focusHint={t('ui.pressOkSelect', { defaultValue: 'Press OK to select' })}
+                        className="h-[30vh]"
+                        onClick={handleResetDefault}
+                    >
+                        <div className="flex items-start justify-between mb-3">
+                            <div className="flex items-center">
+                                <div className="h-11 w-11 rounded-xl bg-slate-700/60 border border-slate-600/60 flex items-center justify-center text-slate-200 mr-3 flex-shrink-0">
+                                    <ArrowUturnLeftIcon className="h-6 w-6" />
+                                </div>
+                                <h3 className="text-[2.1vh] font-bold text-white leading-tight">
+                                    {t('settings.default')}
+                                </h3>
+                            </div>
+                            {!activeUA && (
+                                <span className="flex items-center text-xs font-semibold px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 flex-shrink-0">
+                                    <CheckCircleIcon className="h-3.5 w-3.5 mr-1" />
+                                    {t('ui.active', { defaultValue: 'Active' })}
+                                </span>
+                            )}
+                        </div>
+                        <p className="text-slate-300 text-[1.9vh] leading-relaxed mt-1">
+                            Reset User-Agent back to the TV default.
+                        </p>
+                    </FocusableCard>
+                </div>
+            </div>
+        </section>
+    );
 }

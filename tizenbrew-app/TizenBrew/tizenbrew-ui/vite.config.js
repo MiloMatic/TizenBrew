@@ -25,7 +25,7 @@ export default defineConfig({
     },
     target: 'es2015',
     rollupOptions: {
-      external: ['react-native'],
+      external: ['react-native', 'preact-render-to-string'],
     }
   }
 })

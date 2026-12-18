@@ -7,7 +7,41 @@
         "modulesReloaded": "Modules reloaded."
     },
     "header": {
-        "reloadModules": "Reload Modules"
+        "reloadModules": "Reload Modules",
+        "home": "Home",
+        "modules": "Modules",
+        "settings": "Settings",
+        "about": "About"
+    },
+    "ui": {
+        "installedModules": "Installed Modules",
+        "pressOkLaunch": "Press OK to launch",
+        "pressOkRemove": "Press OK to remove",
+        "pressOkSelect": "Press OK to select",
+        "launching": "Launching {{name}}...",
+        "openModuleManager": "Open Module Manager",
+        "noModulesTitle": "No modules installed yet",
+        "cancel": "Cancel",
+        "confirm": "Confirm",
+        "remove": "Remove",
+        "ok": "OK",
+        "back": "Back",
+        "select": "Select",
+        "active": "Active",
+        "custom": "Custom",
+        "checkUpdates": "Check for Updates",
+        "upToDate": "You're on the latest version",
+        "checkingUpdates": "Checking for updates...",
+        "serviceNotConnected": "Service is not connected yet.",
+        "moduleAdded": "Module added! Reloading list...",
+        "moduleRemoved": "{{name}} removed.",
+        "autolaunchUpdated": "Autolaunch setting updated.",
+        "languageUpdated": "Language updated.",
+        "serviceBadge": "Service",
+        "exampleNpm": "e.g. @foxreis/tizentube",
+        "exampleGh": "e.g. reisxd/TizenTube",
+        "manageDesc": "Add new modules or select an installed module to remove it.",
+        "settingsDesc": "Configure autolaunch behavior, User-Agent, and interface language."
     },
     "update": {
         "available": "Update TizenMilo to v{{version}}",

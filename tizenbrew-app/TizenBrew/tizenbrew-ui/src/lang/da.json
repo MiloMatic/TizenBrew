@@ -7,7 +7,41 @@
         "modulesReloaded": "Moduler opdateret."
     },
     "header": {
-        "reloadModules": "Opdatér moduler"
+        "reloadModules": "Opdatér moduler",
+        "home": "Hjem",
+        "modules": "Moduler",
+        "settings": "Indstillinger",
+        "about": "Om"
+    },
+    "ui": {
+        "installedModules": "Installerede moduler",
+        "pressOkLaunch": "Tryk OK for at starte",
+        "pressOkRemove": "Tryk OK for at fjerne",
+        "pressOkSelect": "Tryk OK for at vælge",
+        "launching": "Starter {{name}}...",
+        "openModuleManager": "Åbn Moduladministrator",
+        "noModulesTitle": "Ingen moduler installeret endnu",
+        "cancel": "Annuller",
+        "confirm": "Bekræft",
+        "remove": "Fjern",
+        "ok": "OK",
+        "back": "Tilbage",
+        "select": "Vælg",
+        "active": "Aktiv",
+        "custom": "Tilpasset",
+        "checkUpdates": "Søg efter opdateringer",
+        "upToDate": "Du har den nyeste version",
+        "checkingUpdates": "Søger efter opdateringer...",
+        "serviceNotConnected": "Tjenesten er ikke forbundet endnu.",
+        "moduleAdded": "Modul tilføjet! Opdaterer listen...",
+        "moduleRemoved": "{{name}} blev fjernet.",
+        "autolaunchUpdated": "Automatisk start opdateret.",
+        "languageUpdated": "Sprog opdateret.",
+        "serviceBadge": "Tjeneste",
+        "exampleNpm": "f.eks. @foxreis/tizentube",
+        "exampleGh": "f.eks. reisxd/TizenTube",
+        "manageDesc": "Tilføj nye moduler eller vælg et installeret modul for at fjerne det.",
+        "settingsDesc": "Konfigurér automatisk start, User-Agent og sprog."
     },
     "update": {
         "available": "Opdatér TizenMilo til v{{version}}",
