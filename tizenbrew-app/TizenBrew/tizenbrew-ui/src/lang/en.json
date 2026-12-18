@@ -9,6 +9,15 @@
     "header": {
         "reloadModules": "Reload Modules"
     },
+    "update": {
+        "available": "Update TizenBrew to v{{version}}",
+        "confirm": "Update TizenBrew to v{{version}}? The app will close during installation.",
+        "downloading": "Downloading TizenBrew update...",
+        "uploading": "Uploading update to TV...",
+        "installing": "Installing TizenBrew update...",
+        "completed": "Update installed! Relaunch TizenBrew.",
+        "failed": "Update failed: {{error}}"
+    },
     "errors": {
         "serviceDidntConnectYet": "You can't launch modules while the service hasn't connected to the app yet.",
         "moduleNotFound": "Error: Could not find the module {{moduleName}}.",

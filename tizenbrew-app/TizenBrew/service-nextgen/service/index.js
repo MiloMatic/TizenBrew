@@ -11,6 +11,7 @@ module.exports.onStart = function () {
     const startDebugging = require('./utils/debugger.js');
     const startService = require('./utils/serviceLauncher.js');
     const { resolveModuleUrl, getFetchOptions } = require('./utils/moduleUrl.js');
+    const { checkForUpdate, installUpdate } = require('./utils/selfUpdater.js');
     const { Connection, Events } = require('./utils/wsCommunication.js');
     let WebSocket;
     if (process.version === 'v4.4.3') {
@@ -304,6 +305,44 @@ module.exports.onStart = function () {
                 case Events.Ready: {
                     wsConn.isReady = true;
                     services.set('wsConn', wsConn);
+                    break;
+                }
+                case Events.CheckUpdate: {
+                    let currentVersion = payload && payload.currentVersion;
+                    if (!currentVersion) {
+                        try {
+                            currentVersion = tizen.application.getAppInfo().version;
+                        } catch (e) {
+                            currentVersion = '0.0.0';
+                        }
+                    }
+                    checkForUpdate(currentVersion)
+                        .then(info => {
+                            wsConn.send(wsConn.Event(Events.CheckUpdate, info));
+                        })
+                        .catch(err => {
+                            wsConn.send(wsConn.Event(Events.CheckUpdate, {
+                                hasUpdate: false,
+                                currentVersion,
+                                error: err && err.message ? err.message : String(err)
+                            }));
+                        });
+                    break;
+                }
+                case Events.InstallUpdate: {
+                    const downloadUrl = payload && payload.downloadUrl;
+                    installUpdate(downloadUrl, (stage) => {
+                        wsConn.send(wsConn.Event(Events.InstallUpdate, { status: stage }));
+                    })
+                        .then(output => {
+                            wsConn.send(wsConn.Event(Events.InstallUpdate, { status: 'completed', output }));
+                        })
+                        .catch(err => {
+                            wsConn.send(wsConn.Event(Events.InstallUpdate, {
+                                status: 'error',
+                                error: err && err.message ? err.message : String(err)
+                            }));
+                        });
                     break;
                 }
                 default: {

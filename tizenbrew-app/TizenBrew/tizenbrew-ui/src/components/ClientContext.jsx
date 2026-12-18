@@ -11,6 +11,8 @@ const initialState = {
         },
         modules: null,
         state: null,
+        updateInfo: null,
+        updateStatus: null,
         error: {
             message: null,
             dissapear: false
@@ -34,6 +36,10 @@ function reducer(state, action) {
             return { ...state, sharedData: { ...state.sharedData, state: action.payload } };
         case 'SET_ERROR':
             return { ...state, sharedData: { ...state.sharedData, error: action.payload } };
+        case 'SET_UPDATE_INFO':
+            return { ...state, sharedData: { ...state.sharedData, updateInfo: action.payload } };
+        case 'SET_UPDATE_STATUS':
+            return { ...state, sharedData: { ...state.sharedData, updateStatus: action.payload } };
         default:
             return state;
     }

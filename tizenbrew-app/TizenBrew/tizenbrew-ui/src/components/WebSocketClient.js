@@ -10,7 +10,9 @@ const Events = {
     GetServiceStatuses: 7,
     Error: 8,
     CanLaunchModules: 9,
-    ModuleAction: 10
+    ModuleAction: 10,
+    CheckUpdate: 11,
+    InstallUpdate: 12
 };
 
 class Client {
@@ -153,8 +155,49 @@ class Client {
                     type: Events.Ready
                 });
 
+                if (!this.checkedForUpdate) {
+                    this.checkedForUpdate = true;
+                    this.checkForUpdate();
+                }
+
                 this.processPendingEvents();
 
+                break;
+            }
+
+            case Events.CheckUpdate: {
+                this.context.dispatch({
+                    type: 'SET_UPDATE_INFO',
+                    payload
+                });
+                break;
+            }
+
+            case Events.InstallUpdate: {
+                const status = payload && payload.status;
+                this.context.dispatch({
+                    type: 'SET_UPDATE_STATUS',
+                    payload
+                });
+                if (status === 'downloading') {
+                    this.context.dispatch({ type: 'SET_STATE', payload: 'update.downloading' });
+                } else if (status === 'uploading') {
+                    this.context.dispatch({ type: 'SET_STATE', payload: 'update.uploading' });
+                } else if (status === 'installing') {
+                    this.context.dispatch({ type: 'SET_STATE', payload: 'update.installing' });
+                } else if (status === 'completed') {
+                    this.context.dispatch({ type: 'SET_STATE', payload: 'update.completed' });
+                } else if (status === 'error') {
+                    this.context.dispatch({ type: 'SET_STATE', payload: 'service.connected' });
+                    this.context.dispatch({
+                        type: 'SET_ERROR',
+                        payload: {
+                            message: 'update.failed',
+                            args: { error: payload.error || 'Unknown error' },
+                            disappear: true
+                        }
+                    });
+                }
                 break;
             }
 
@@ -250,6 +293,17 @@ class Client {
                 this.handleCanLaunchModules(event.payload);
             }
         }
+    }
+
+    checkForUpdate() {
+        let currentVersion = '';
+        try {
+            currentVersion = tizen.application.getCurrentApplication().appInfo.version;
+        } catch (e) {}
+        this.send({
+            type: Events.CheckUpdate,
+            payload: { currentVersion }
+        });
     }
 
     send(data) {

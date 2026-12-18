@@ -1,4 +1,4 @@
-import { Cog6ToothIcon, ArchiveBoxIcon, HomeIcon, QuestionMarkCircleIcon, ArrowPathIcon } from '@heroicons/react/16/solid';
+import { Cog6ToothIcon, ArchiveBoxIcon, HomeIcon, QuestionMarkCircleIcon, ArrowPathIcon, ArrowDownTrayIcon } from '@heroicons/react/16/solid';
 import { useFocusable } from '@noriginmedia/norigin-spatial-navigation';
 import { useEffect, useContext } from 'preact/hooks';
 import { useLocation } from 'preact-iso';
@@ -27,7 +27,7 @@ function Button({ children, route, focus, focusKey }) {
         </button>
     );
 }
-function ActionButton({ children, onClick, title, focusKey }) {
+function ActionButton({ children, onClick, title, focusKey, className }) {
     const { ref, focused } = useFocusable();
     return (
         <button
@@ -35,7 +35,7 @@ function ActionButton({ children, onClick, title, focusKey }) {
             focusKey={focusKey}
             title={title}
             aria-label={title}
-            className={`flex items-center justify-center p-2 rounded-full bg-slate-800 hover:bg-slate-600 text-slate-100 ${focused ? 'focus' : ''}`}
+            className={`flex items-center justify-center p-2 rounded-full ${className || 'bg-slate-800 hover:bg-slate-600 text-slate-100'} ${focused ? 'focus' : ''}`}
             onClick={onClick}
         >
             {children}
@@ -46,6 +46,9 @@ function ActionButton({ children, onClick, title, focusKey }) {
 export default function Header() {
     const { state, dispatch } = useContext(GlobalStateContext);
     const { t } = useTranslation();
+    const updateInfo = state?.sharedData?.updateInfo;
+    const updateStatus = state?.sharedData?.updateStatus;
+    const isUpdating = Boolean(updateStatus && ['downloading', 'uploading', 'installing'].includes(updateStatus.status));
 
     function handleReloadModules() {
         if (!state?.client) return;
@@ -56,6 +59,23 @@ export default function Header() {
         state.client.send({
             type: Events.GetModules,
             payload: true
+        });
+        state.client.checkForUpdate();
+    }
+
+    function handleInstallUpdate() {
+        if (!state?.client || !updateInfo?.downloadUrl || isUpdating) return;
+        const ok = confirm(t('update.confirm', { version: updateInfo.latestVersion }));
+        if (!ok) return;
+        dispatch({
+            type: 'SET_STATE',
+            payload: 'update.downloading'
+        });
+        state.client.send({
+            type: Events.InstallUpdate,
+            payload: {
+                downloadUrl: updateInfo.downloadUrl
+            }
         });
     }
 
@@ -80,6 +100,16 @@ export default function Header() {
                     </div>
                 </div>
                 <div className="hidden lg:flex lg:flex-1 lg:justify-end lg:gap-x-2">
+                    {updateInfo?.hasUpdate && (
+                        <ActionButton
+                            onClick={handleInstallUpdate}
+                            title={t('update.available', { version: updateInfo.latestVersion })}
+                            className="bg-emerald-600 hover:bg-emerald-500 text-white px-3 gap-x-1"
+                        >
+                            <ArrowDownTrayIcon className="h-[3.5vh] w-[1.8vw]" />
+                            <span className="text-base font-semibold">v{updateInfo.latestVersion}</span>
+                        </ActionButton>
+                    )}
                     <Button route="/" focus={true} focusKey="sn:focusable-item-1">
                         <HomeIcon className="h-[4vh] w-[2vw]" />
                     </Button>

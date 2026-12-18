@@ -5,93 +5,69 @@ on:
     tags:
       - 'v*.*.*'
 
-env:
-  TIZEN_STUDIO_VER: 5.6
+permissions:
+  contents: write
 
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Clone repo
+      - name: Checkout repo
         uses: actions/checkout@v4
-      
-      - name: Set env
-        run: echo "RELEASE_VERSION=${GITHUB_REF#refs/*/}" >> $GITHUB_ENV
-      
-      - name: Install modules and transpile service
-        working-directory: tizenbrew-app/TizenBrew/service-nextgen/service
+
+      - name: Set release version
         run: |
-          sudo apt install -y expect zip coreutils
-          sudo curl -Lo /usr/bin/ldid https://github.com/ProcursusTeam/ldid/releases/download/v2.1.5-procursus7/ldid_linux_x86_64
-          sudo chmod a+rwx /usr/bin/ldid
-          npm install
-          npm install -g @vercel/ncc wgt-to-usb pkg
-          npx babel . --out-dir transpiled --copy-files
-          rm -r node_modules
+          TAG="${GITHUB_REF#refs/tags/}"
+          VER="${TAG#v}"
+          echo "RELEASE_TAG=${TAG}" >> "$GITHUB_ENV"
+          echo "RELEASE_VERSION=${VER}" >> "$GITHUB_ENV"
+          sed -i "s/version=\"[^\"]*\"/version=\"${VER}\"/" tizenbrew-app/TizenBrew/config.xml
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
 
       - name: Build service
-        working-directory: tizenbrew-app/TizenBrew/service-nextgen/service/transpiled
+        working-directory: tizenbrew-app/TizenBrew/service-nextgen/service
         run: |
-          ncc build index.js -o ../dist
-          rm -r node_modules
+          npm install
+          npx babel . --out-dir transpiled --copy-files
+          rm -rf node_modules
+          cd transpiled
+          npx -y @vercel/ncc build index.js -o ../dist
+          cd ..
+          rm -rf transpiled
 
       - name: Build UI
         working-directory: tizenbrew-app/TizenBrew/tizenbrew-ui
         run: |
           npm install --force
           npm run build
-          rm -r node_modules
+          rm -rf node_modules
 
-      - name: Clean up transpiled files
-        working-directory: tizenbrew-app/TizenBrew/service-nextgen/service
-        run: |
-          rm -r transpiled
-
-      - name: Download Tizen-Studio
-        run: |
-          curl -o tizen-installer "https://download.tizen.org/sdk/Installer/tizen-studio_${TIZEN_STUDIO_VER}/web-cli_Tizen_Studio_${TIZEN_STUDIO_VER}_ubuntu-64.bin"
-
-      - name: Install Tizen-Studio
-        run: |
-          chmod +x tizen-installer
-          ./tizen-installer --accept-license "${GITHUB_WORKSPACE}/tizen-studio"
-          rm ./tizen-installer
-          echo 'export PATH=$PATH:${GITHUB_WORKSPACE}/tizen-studio/tools/ide/bin' >> .bashrc
-
-      - name: Prepare Tizen Certificate
-        run: |
-          mkdir -p "${GITHUB_WORKSPACE}/tizen-studio-data/keystore/author/"
-          echo "${{ secrets.TIZEN_AUTHOR_KEY }}" | base64 -d > "${GITHUB_WORKSPACE}/tizen-studio-data/keystore/author/tizenbrew-author.p12"
-          ./tizen-studio/tools/ide/bin/tizen cli-config "profiles.path=${GITHUB_WORKSPACE}/tizen-studio-data/profile/profiles.xml"
-          cp .github/assets/profiles.xml "${GITHUB_WORKSPACE}/tizen-studio-data/profile/profiles.xml"
-          sed -i "s|\$GITHUB_WORKSPACE|${GITHUB_WORKSPACE}|g" "${GITHUB_WORKSPACE}/tizen-studio-data/profile/profiles.xml"
-          sed -i "s|\$KEY_PW|${{ secrets.TIZEN_AUTHOR_KEY_PW }}|g" "${GITHUB_WORKSPACE}/tizen-studio-data/profile/profiles.xml"
-          chmod 755 "./tizen-studio-data/profile/profiles.xml"
-
-      - name: Build TizenBrew
-        working-directory: tizenbrew-app/TizenBrew
-        run: |
-          ${GITHUB_WORKSPACE}/tizen-studio/tools/ide/bin/tizen build-web -e ".*" -e "node_modules/*" -e "package*.json" -e "yarn.lock"
-
-      - name: Package TizenBrew for Old Tizen
+      - name: Package and sign .wgt
         env:
-          PASSWORD: ${{ secrets.TIZEN_AUTHOR_KEY_PW }}
-          APP_PATH: tizenbrew-app/TizenBrew
-          CERT: TizenBrew-Old
+          TIZEN_AUTHOR_P12: ${{ secrets.TIZEN_AUTHOR_P12 }}
+          TIZEN_DISTRIBUTOR_P12: ${{ secrets.TIZEN_DISTRIBUTOR_P12 }}
+          TIZEN_CERT_PASSWORD: ${{ secrets.TIZEN_CERT_PASSWORD }}
         run: |
-          expect ./package.exp
-          cat "${GITHUB_WORKSPACE}/tizen-studio-data/cli/logs/cli.log"
-          mv tizenbrew-app/TizenBrew/release/TizenBrewNextGeneration.wgt tizenbrew-app/TizenBrew/release/TizenBrewStandalone-Old.wgt
+          pip install cryptography
+          mkdir -p /tmp/tizen-cert release
+          echo "$TIZEN_AUTHOR_P12" | base64 -d > /tmp/tizen-cert/author.p12
+          echo "$TIZEN_DISTRIBUTOR_P12" | base64 -d > /tmp/tizen-cert/distributor.p12
+          printf "%s" "$TIZEN_CERT_PASSWORD" > /tmp/tizen-cert/password.txt
+          python3 scripts/sign_wgt.py tizenbrew-app/TizenBrew /tmp/tizen-cert "release/TizenBrewStandalone-${RELEASE_TAG}.wgt"
+          rm -rf /tmp/tizen-cert
 
-      - name: Upload TizenBrew package artifact for Old Tizen
-        uses: actions/upload-artifact@v4
+      - name: Upload Release
+        uses: softprops/action-gh-release@v2
         with:
-            name: app-${{ github.sha }}-old.wgt
-            path: tizenbrew-app/TizenBrew/release/TizenBrewStandalone-Old.wgt
-      
-      - name: Release TizenBrew Build Results
-        uses: softprops/action-gh-release@v1
-        with:
-          tag_name: ${{ env.RELEASE_VERSION }}
+          tag_name: ${{ env.RELEASE_TAG }}
           files: |
-            tizenbrew-app/TizenBrew/release/*
+            release/TizenBrewStandalone-${{ env.RELEASE_TAG }}.wgt

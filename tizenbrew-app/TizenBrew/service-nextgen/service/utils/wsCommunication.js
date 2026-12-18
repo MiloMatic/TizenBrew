@@ -28,7 +28,9 @@ const Events = {
     GetServiceStatuses: 7,
     Error: 8,
     CanLaunchModules: 9,
-    ModuleAction: 10
+    ModuleAction: 10,
+    CheckUpdate: 11,
+    InstallUpdate: 12
 };
 
 module.exports = {
