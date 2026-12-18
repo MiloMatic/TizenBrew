@@ -87,6 +87,7 @@ export default function Header() {
                         <div className="hidden sm:mb-8 sm:flex sm:justify-center">
                             <div className="relative rounded-full px-3 py-1 text-xl text-gray-200 ring-1 ring-gray-900/10 hover:ring-gray-900/20">
                                 {t(state?.sharedData?.state || '...')}
+                                {state?.sharedData?.updateStatus?.detail && isUpdating ? ` (${state.sharedData.updateStatus.detail})` : ''}
                             </div>
                         </div>
                     </div>

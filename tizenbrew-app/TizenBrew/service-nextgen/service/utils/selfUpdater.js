@@ -25,6 +25,10 @@ function bufFromString(str) {
     return typeof Buffer.from === 'function' ? Buffer.from(str, 'utf8') : new Buffer(str, 'utf8');
 }
 
+function delay(ms) {
+    return new Promise(resolve => setTimeout(resolve, ms));
+}
+
 function compareVersions(a, b) {
     const clean = (v) => String(v || '').replace(/^v/i, '').split('-')[0].split('.').map(n => parseInt(n, 10) || 0);
     const pa = clean(a);
@@ -101,22 +105,56 @@ class SimpleSdbClient {
         this.waiters = [];
         this.closed = false;
         this.error = null;
+        this.maxData = 4096;
     }
 
-    connect() {
-        return new Promise((resolve, reject) => {
-            const socket = net.createConnection({ host: this.host, port: this.port });
-            this.socket = socket;
+    connect(attempts) {
+        const maxAttempts = attempts || 3;
+        const tryOnce = (attempt) => {
+            return this._connectOnce().catch(err => {
+                this.close();
+                if (attempt >= maxAttempts) {
+                    throw err;
+                }
+                return delay(1500).then(() => tryOnce(attempt + 1));
+            });
+        };
+        return tryOnce(1);
+    }
 
-            const onConnectError = (err) => {
+    _connectOnce() {
+        this.buffer = allocBuf(0);
+        this.waiters = [];
+        this.closed = false;
+        this.error = null;
+
+        return new Promise((resolve, reject) => {
+            let settled = false;
+            const fail = (err) => {
+                if (settled) return;
+                settled = true;
+                clearTimeout(connectTimer);
                 this.error = err;
                 this.closed = true;
+                this.close();
                 reject(err);
             };
 
-            socket.once('error', onConnectError);
+            const connectTimer = setTimeout(() => {
+                fail(new Error('SDB TCP connect timeout (127.0.0.1:26101)'));
+            }, 10000);
+
+            const socket = net.createConnection({ host: this.host, port: this.port });
+            this.socket = socket;
+
+            socket.once('error', fail);
             socket.once('connect', () => {
-                socket.removeListener('error', onConnectError);
+                clearTimeout(connectTimer);
+                socket.removeListener('error', fail);
+                try {
+                    socket.setNoDelay(true);
+                } catch (e) {}
+
                 socket.on('data', (chunk) => this._onData(chunk));
                 socket.on('error', (err) => {
                     this.error = err;
@@ -124,7 +162,7 @@ class SimpleSdbClient {
                 });
                 socket.on('close', () => {
                     this.closed = true;
-                    this._flushWaiters(new Error('SDB connection closed'));
+                    this._flushWaiters(new Error('SDB connection closed by TV'));
                 });
 
                 this._sendFrame(CMD_CNXN, SDB_VERSION, SDB_MAX_DATA, bufFromString('host::tizenbrew\0'));
@@ -133,10 +171,12 @@ class SimpleSdbClient {
                         throw new Error('SDB requested AUTH');
                     }
                     if (frame.cmd !== CMD_CNXN) {
-                        throw new Error('Unexpected SDB handshake reply');
+                        throw new Error(`Unexpected SDB handshake reply: 0x${frame.cmd.toString(16)}`);
                     }
+                    this.maxData = Math.min(SDB_MAX_DATA, frame.arg1 || 4096);
+                    settled = true;
                     resolve();
-                }).catch(reject);
+                }).catch(fail);
             });
         });
     }
@@ -164,8 +204,14 @@ class SimpleSdbClient {
     }
 
     _onData(chunk) {
-        this.buffer = this.buffer.length > 0 ? Buffer.concat([this.buffer, chunk]) : chunk;
-        this._drainFrames();
+        try {
+            this.buffer = this.buffer.length > 0 ? Buffer.concat([this.buffer, chunk]) : chunk;
+            this._drainFrames();
+        } catch (err) {
+            this.error = err;
+            this._flushWaiters(err);
+            this.close();
+        }
     }
 
     _drainFrames() {
@@ -183,7 +229,7 @@ class SimpleSdbClient {
             const waiter = this.waiters.shift();
             clearTimeout(waiter.timer);
             if (magic !== ((cmd ^ 0xFFFFFFFF) >>> 0)) {
-                waiter.reject(new Error('Invalid SDB frame magic'));
+                waiter.reject(new Error(`Invalid SDB frame magic for cmd 0x${cmd.toString(16)}`));
             } else {
                 waiter.resolve({ cmd, arg0, arg1, payload });
             }
@@ -204,8 +250,12 @@ class SimpleSdbClient {
                 return reject(this.error || new Error('SDB connection closed'));
             }
             const timer = setTimeout(() => {
-                const idx = this.waiters.findIndex(w => w.resolve === resolve);
-                if (idx !== -1) this.waiters.splice(idx, 1);
+                for (let i = 0; i < this.waiters.length; i++) {
+                    if (this.waiters[i].resolve === resolve) {
+                        this.waiters.splice(i, 1);
+                        break;
+                    }
+                }
                 reject(new Error('SDB read timeout'));
             }, timeoutMs || 30000);
             this.waiters.push({ resolve, reject, timer });
@@ -259,7 +309,7 @@ class SimpleSdbClient {
         });
     }
 
-    push(dataBuf, remotePath) {
+    push(dataBuf, remotePath, onProgress) {
         const localId = this.nextLocalId++;
         this._sendFrame(CMD_OPEN, localId, 0, bufFromString('sync:\0'));
 
@@ -295,11 +345,23 @@ class SimpleSdbClient {
         return waitOpen().then(remoteId => {
             const pathBuf = bufFromString(remotePath);
             let chain = writeAck(remoteId, syncPacket('SEND', pathBuf));
-            const chunkSize = 64 * 1024;
-            for (let offset = 0; offset < dataBuf.length; offset += chunkSize) {
+
+            // Keep every WRTE packet strictly below the TV's negotiated max_data (plus 8-byte sync header).
+            const chunkSize = Math.min(32 * 1024, Math.max(1024, this.maxData - 64));
+            const totalChunks = Math.ceil(dataBuf.length / chunkSize);
+
+            const sendChunk = (index) => {
+                const offset = index * chunkSize;
+                if (offset >= dataBuf.length) return Promise.resolve();
                 const slice = dataBuf.slice(offset, Math.min(offset + chunkSize, dataBuf.length));
-                chain = chain.then(() => writeAck(remoteId, syncPacket('DATA', slice)));
-            }
+                if (typeof onProgress === 'function' && (index === 0 || (index + 1) % 4 === 0 || index + 1 === totalChunks)) {
+                    onProgress(index + 1, totalChunks);
+                }
+                return writeAck(remoteId, syncPacket('DATA', slice)).then(() => sendChunk(index + 1));
+            };
+
+            chain = chain.then(() => sendChunk(0));
+
             const donePayload = allocBuf(4);
             donePayload.writeUInt32LE(Math.floor(Date.now() / 1000) >>> 0, 0);
             chain = chain.then(() => writeAck(remoteId, syncPacket('DONE', donePayload)));
@@ -357,18 +419,23 @@ function installUpdate(downloadUrl, onStatus) {
                 throw new Error('Downloaded file is not a valid .wgt package');
             }
 
-            report('uploading');
+            report('uploading', 'Connecting SDB...');
             const sdb = new SimpleSdbClient(SDB_HOST, SDB_PORT);
             const appInfo = tizen.application.getAppInfo();
             const pkgId = appInfo.packageId;
             const appId = `${pkgId}.TizenBrewStandalone`;
 
-            return sdb.connect()
-                .then(() => sdb.capability())
+            return sdb.connect(3)
+                .then(() => {
+                    report('uploading', `Connected (max=${sdb.maxData})`);
+                    return sdb.capability();
+                })
                 .then(caps => {
                     const toolPath = (caps.sdk_toolpath || '/home/owner/share/tmp/sdk_tools').replace(/\/+$/, '');
                     const remotePath = `${toolPath}/${pkgId}.wgt`;
-                    return sdb.push(wgtBuf, remotePath).then(() => remotePath);
+                    return sdb.push(wgtBuf, remotePath, (done, total) => {
+                        report('uploading', `${done}/${total}`);
+                    }).then(() => remotePath);
                 })
                 .then(remotePath => {
                     report('installing');
@@ -390,6 +457,7 @@ function installUpdate(downloadUrl, onStatus) {
 
 module.exports = {
     REPO,
+    SimpleSdbClient,
     compareVersions,
     checkForUpdate,
     installUpdate

@@ -193,7 +193,7 @@ class Client {
                         payload: {
                             message: 'update.failed',
                             args: { error: payload.error || 'Unknown error' },
-                            disappear: true
+                            disappear: false
                         }
                     });
                 }

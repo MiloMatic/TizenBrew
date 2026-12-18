@@ -331,8 +331,13 @@ module.exports.onStart = function () {
                 }
                 case Events.InstallUpdate: {
                     const downloadUrl = payload && payload.downloadUrl;
-                    installUpdate(downloadUrl, (stage) => {
-                        wsConn.send(wsConn.Event(Events.InstallUpdate, { status: stage }));
+                    if (adbClient && adbClient._stream) {
+                        try {
+                            adbClient._stream.destroy();
+                        } catch (e) {}
+                    }
+                    installUpdate(downloadUrl, (stage, detail) => {
+                        wsConn.send(wsConn.Event(Events.InstallUpdate, { status: stage, detail: detail || '' }));
                     })
                         .then(output => {
                             wsConn.send(wsConn.Event(Events.InstallUpdate, { status: 'completed', output }));
