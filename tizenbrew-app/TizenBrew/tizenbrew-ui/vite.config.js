@@ -11,6 +11,10 @@ export default defineConfig({
     legacy({
       targets: ['chrome 47'],
       renderLegacyChunks: true,
+      // Tizen widgets run over file:// where <script type="module"> either fails CORS
+      // or runs alongside the legacy fallback and emits intentional SyntaxError probes.
+      // Emitting only the classic Chrome 47+ bundle eliminates double-execution & startup errors.
+      renderModernChunks: false,
       polyfills: true
     }),
     createExternal({

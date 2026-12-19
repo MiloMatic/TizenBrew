@@ -1,19 +1,28 @@
 (function () {
   'use strict';
 
-  var WS_URL = 'ws://localhost:8081';
-  var BOOT_KEY = 'tm_recovery_boot_fails';
+  var WS_URL = 'ws://127.0.0.1:8081';
+  var BOOT_KEY = 'tm_recovery_boot_state';
+  var LEGACY_BOOT_KEY = 'tm_recovery_boot_fails';
+  var BOOT_FAIL_WINDOW_MS = 5 * 60 * 1000; // Expire old boot fail counts after 5 minutes
+  var BOOT_FAIL_THRESHOLD = 3; // Require 3 consecutive unintentional failed boots
+  var DEFAULT_WATCHDOG_MS = 20000;
   var EVENTS = {
     CheckUpdate: 11,
     InstallUpdate: 12
   };
 
   var isHealthy = false;
+  var isIntentionalExit = false;
   var isOpen = false;
+  var bootTracked = false;
   var lastError = '';
   var selectedIndex = 0;
   var ws = null;
   var wsConnected = false;
+  var wsRetryCount = 0;
+  var wsRetryTimer = null;
+  var serviceStartAttempted = false;
   var updateInfo = null;
   var isUpdating = false;
   var overlayEl = null;
@@ -44,12 +53,60 @@
     try { window.localStorage.removeItem(key); } catch (e) {}
   }
 
+  function readBootFailCount() {
+    // Clear legacy key from <= v2.1.2 so previous false counts never carry over
+    safeStorageRemove(LEGACY_BOOT_KEY);
+    var raw = safeStorageGet(BOOT_KEY);
+    if (!raw) return 0;
+    try {
+      var parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed.count !== 'number' || typeof parsed.ts !== 'number') {
+        return 0;
+      }
+      if (Date.now() - parsed.ts > BOOT_FAIL_WINDOW_MS) {
+        return 0;
+      }
+      return parsed.count;
+    } catch (e) {
+      return 0;
+    }
+  }
+
+  function writeBootFailCount(count) {
+    if (count <= 0) {
+      safeStorageRemove(BOOT_KEY);
+      safeStorageRemove(LEGACY_BOOT_KEY);
+      return;
+    }
+    safeStorageSet(BOOT_KEY, JSON.stringify({
+      count: count,
+      ts: Date.now()
+    }));
+  }
+
   function getAppVersion() {
     try { return window.tizen.application.getCurrentApplication().appInfo.version || 'unknown'; } catch (e) { return 'browser'; }
   }
 
   function getTizenVersion() {
     try { return window.tizen.systeminfo.getCapability('http://tizen.org/feature/platform.version') || 'unknown'; } catch (e) { return 'browser'; }
+  }
+
+  function clearWatchdog() {
+    if (watchdogTimer) {
+      clearTimeout(watchdogTimer);
+      watchdogTimer = null;
+    }
+  }
+
+  function armWatchdog(ms) {
+    clearWatchdog();
+    if (!isTizenEnv() || isHealthy || isIntentionalExit || isOpen) return;
+    watchdogTimer = setTimeout(function () {
+      if (!isHealthy && !isIntentionalExit && !isOpen) {
+        openSafeMode('Startup watchdog timeout (UI did not become ready within ' + Math.round((ms || DEFAULT_WATCHDOG_MS) / 1000) + 's)');
+      }
+    }, ms || DEFAULT_WATCHDOG_MS);
   }
 
   // Register TV keys early so recovery works even if main bundle crashes
@@ -62,18 +119,62 @@
     }
   } catch (e) {}
 
-  // Track consecutive failed boots
-  var prevFails = parseInt(safeStorageGet(BOOT_KEY) || '0', 10) || 0;
+  function beginBootTracking() {
+    if (bootTracked || !isTizenEnv()) return;
+    bootTracked = true;
+
+    var prevFails = readBootFailCount();
+    if (!isHealthy && !isIntentionalExit) {
+      writeBootFailCount(prevFails + 1);
+    }
+
+    if (prevFails >= BOOT_FAIL_THRESHOLD) {
+      var triggerSafe = function () {
+        if (!isHealthy && !isIntentionalExit) {
+          openSafeMode('App failed to start ' + prevFails + ' times in a row');
+        }
+      };
+      if (document.body) {
+        triggerSafe();
+      } else {
+        window.addEventListener('DOMContentLoaded', triggerSafe);
+      }
+      return;
+    }
+
+    armWatchdog(DEFAULT_WATCHDOG_MS);
+  }
+
+  // Respect TV background prelaunch: wait until visible before counting boot fails or arming watchdog
   if (isTizenEnv()) {
-    safeStorageSet(BOOT_KEY, String(prevFails + 1));
+    if (typeof document.hidden === 'boolean' && document.hidden) {
+      var onVis = function () {
+        if (!document.hidden) {
+          document.removeEventListener('visibilitychange', onVis);
+          beginBootTracking();
+        }
+      };
+      document.addEventListener('visibilitychange', onVis);
+    } else {
+      beginBootTracking();
+    }
   }
 
   window.__TM_MARK_HEALTHY__ = function () {
     isHealthy = true;
-    safeStorageSet(BOOT_KEY, '0');
-    if (watchdogTimer) {
-      clearTimeout(watchdogTimer);
-      watchdogTimer = null;
+    writeBootFailCount(0);
+    clearWatchdog();
+  };
+
+  window.__TM_MARK_INTENTIONAL_EXIT__ = function () {
+    isIntentionalExit = true;
+    writeBootFailCount(0);
+    clearWatchdog();
+  };
+
+  window.__TM_EXTEND_WATCHDOG__ = function (ms) {
+    if (!isHealthy && !isIntentionalExit && !isOpen) {
+      armWatchdog(ms || DEFAULT_WATCHDOG_MS);
     }
   };
 
@@ -137,9 +238,46 @@
     }
   }
 
+  function cleanupRecoveryWS() {
+    if (wsRetryTimer) {
+      clearTimeout(wsRetryTimer);
+      wsRetryTimer = null;
+    }
+    if (ws) {
+      try {
+        ws.onopen = null;
+        ws.onmessage = null;
+        ws.onerror = null;
+        ws.onclose = null;
+        ws.close();
+      } catch (e) {}
+      ws = null;
+    }
+    wsConnected = false;
+  }
+
+  function scheduleRecoveryReconnect() {
+    if (!isOpen || wsRetryTimer) return;
+    if (wsRetryCount >= 6) {
+      setStatus('Could not reach TizenMilo service after retries. Press OK to try again.', '#fda4af');
+      appendLog('Gave up auto-reconnecting. Select Check & Install Update to retry.');
+      return;
+    }
+    wsRetryCount += 1;
+    var delayMs = Math.min(2500, 600 + wsRetryCount * 400);
+    appendLog('Retrying service connection (' + wsRetryCount + '/6) in ' + delayMs + 'ms...');
+    wsRetryTimer = setTimeout(function () {
+      wsRetryTimer = null;
+      if (isOpen) {
+        connectRecoveryWS();
+      }
+    }, delayMs);
+  }
+
   function connectRecoveryWS() {
+    if (!isOpen) return;
     if (ws && (ws.readyState === 0 || ws.readyState === 1)) return;
-    setStatus('Connecting to TizenMilo service (ws://localhost:8081)...', '#fde68a');
+    setStatus('Connecting to TizenMilo service (' + WS_URL + ')...', '#fde68a');
     appendLog('Connecting to ' + WS_URL);
 
     try {
@@ -150,8 +288,12 @@
       return;
     }
 
+    var opened = false;
+
     ws.onopen = function () {
+      opened = true;
       wsConnected = true;
+      wsRetryCount = 0;
       setStatus('Connected to TizenMilo service. Checking for updates...', '#6ee7b7');
       appendLog('Service connected.');
       requestCheckUpdate();
@@ -190,11 +332,12 @@
           appendLog('Uploading update' + detail);
         } else if (p.status === 'installing') {
           isUpdating = true;
+          writeBootFailCount(0);
           setStatus('Installing update... App will close shortly.' + detail, '#fde68a');
           appendLog('Installing update' + detail);
         } else if (p.status === 'completed') {
           isUpdating = false;
-          safeStorageSet(BOOT_KEY, '0');
+          writeBootFailCount(0);
           setStatus('Update installed! Relaunch TizenMilo.', '#6ee7b7');
           appendLog('Update completed! Relaunch TizenMilo.');
         } else if (p.status === 'error') {
@@ -208,13 +351,20 @@
 
     ws.onerror = function () {
       wsConnected = false;
-      setStatus('Service not running. Attempting to start service...', '#fda4af');
-      appendLog('WebSocket connection failed.');
-      tryStartService();
+      if (!opened && !serviceStartAttempted) {
+        serviceStartAttempted = true;
+        setStatus('Service not running. Starting TizenMilo service...', '#fda4af');
+        appendLog('WebSocket connection failed. Launching service...');
+        tryStartService();
+      }
     };
 
     ws.onclose = function () {
       wsConnected = false;
+      ws = null;
+      if (isOpen && !isUpdating && !opened) {
+        scheduleRecoveryReconnect();
+      }
     };
   }
 
@@ -228,34 +378,44 @@
         new window.tizen.ApplicationControl('http://tizen.org/appcontrol/operation/service'),
         serviceId,
         function () {
-          appendLog('Service launched. Retrying connection in 1.5s...');
-          setTimeout(connectRecoveryWS, 1500);
+          appendLog('Service launch accepted. Waiting for WebSocket...');
+          scheduleRecoveryReconnect();
         },
         function (err) {
           appendLog('Failed to launch service: ' + (err && err.message ? err.message : err));
+          scheduleRecoveryReconnect();
         }
       );
     } catch (e) {
       appendLog('Service launch error: ' + e.message);
+      scheduleRecoveryReconnect();
     }
   }
 
   function requestCheckUpdate() {
     if (!ws || ws.readyState !== 1) {
+      wsRetryCount = 0;
+      serviceStartAttempted = false;
       connectRecoveryWS();
       return;
     }
     setStatus('Checking GitHub Releases for updates...', '#fde68a');
     appendLog('Sending CheckUpdate (current: v' + getAppVersion() + ')');
-    ws.send(JSON.stringify({
-      type: EVENTS.CheckUpdate,
-      payload: { currentVersion: getAppVersion() }
-    }));
+    try {
+      ws.send(JSON.stringify({
+        type: EVENTS.CheckUpdate,
+        payload: { currentVersion: getAppVersion() }
+      }));
+    } catch (e) {
+      appendLog('Failed to send CheckUpdate: ' + e.message);
+    }
   }
 
   function triggerInstallOrCheck() {
     if (isUpdating) return;
     if (!ws || ws.readyState !== 1) {
+      wsRetryCount = 0;
+      serviceStartAttempted = false;
       connectRecoveryWS();
       return;
     }
@@ -264,10 +424,16 @@
       updateInstallButtonLabel();
       setStatus('Starting self-update to v' + updateInfo.latestVersion + '...', '#38bdf8');
       appendLog('Installing ' + updateInfo.downloadUrl);
-      ws.send(JSON.stringify({
-        type: EVENTS.InstallUpdate,
-        payload: { downloadUrl: updateInfo.downloadUrl }
-      }));
+      try {
+        ws.send(JSON.stringify({
+          type: EVENTS.InstallUpdate,
+          payload: { downloadUrl: updateInfo.downloadUrl }
+        }));
+      } catch (e) {
+        isUpdating = false;
+        updateInstallButtonLabel();
+        appendLog('Failed to send InstallUpdate: ' + e.message);
+      }
     } else {
       requestCheckUpdate();
     }
@@ -314,17 +480,31 @@
   function closeSafeMode() {
     if (!isOpen) return;
     isOpen = false;
+    cleanupRecoveryWS();
     if (overlayEl && overlayEl.parentNode) {
       overlayEl.parentNode.removeChild(overlayEl);
     }
     overlayEl = null;
+    statusEl = null;
+    diagEl = null;
+    logEl = null;
     actionEls = [];
   }
 
   function openSafeMode(reason) {
     if (isOpen) return;
+    if (!document.body) {
+      window.addEventListener('DOMContentLoaded', function () {
+        openSafeMode(reason);
+      });
+      return;
+    }
+
     isOpen = true;
+    clearWatchdog();
     selectedIndex = 0;
+    wsRetryCount = 0;
+    serviceStartAttempted = false;
 
     overlayEl = document.createElement('div');
     overlayEl.id = 'tm-safe-mode-overlay';
@@ -384,7 +564,15 @@
     diagEl.style.textAlign = 'right';
     diagEl.style.fontSize = '15px';
     diagEl.style.color = '#94a3b8';
-    diagEl.innerHTML = 'App: v' + getAppVersion() + '<br>Tizen: ' + getTizenVersion() + '<br>Use UP/DOWN + OK, BACK to close';
+    var d1 = document.createElement('div');
+    d1.textContent = 'App: v' + getAppVersion();
+    var d2 = document.createElement('div');
+    d2.textContent = 'Tizen: ' + getTizenVersion();
+    var d3 = document.createElement('div');
+    d3.textContent = 'Use UP/DOWN + OK, BACK to close';
+    diagEl.appendChild(d1);
+    diagEl.appendChild(d2);
+    diagEl.appendChild(d3);
 
     header.appendChild(titleWrap);
     header.appendChild(diagEl);
@@ -419,7 +607,8 @@
         function () {
           safeStorageRemove('userAgent');
           safeStorageRemove('tizenmilo_lang');
-          safeStorageSet(BOOT_KEY, '0');
+          writeBootFailCount(0);
+          isIntentionalExit = true;
           setStatus('Settings cleared. Reloading...', '#6ee7b7');
           setTimeout(function () { window.location.reload(); }, 400);
         }
@@ -428,7 +617,8 @@
         'Reload App Normally',
         'Reset crash counter and reload TizenMilo.',
         function () {
-          safeStorageSet(BOOT_KEY, '0');
+          writeBootFailCount(0);
+          isIntentionalExit = true;
           window.location.reload();
         }
       ),
@@ -463,30 +653,25 @@
     connectRecoveryWS();
   }
 
-  // Capture-phase keydown listener so broken app code can NEVER block Safe Mode!
+  // Capture-phase keydown listener so broken app code can NEVER block Safe Mode
   window.addEventListener('keydown', function (e) {
     var code = e.keyCode || e.which;
 
     if (isOpen) {
+      // Trap ALL keys inside Safe Mode so navigation/color keys never leak to the app underneath
+      e.preventDefault();
+      e.stopImmediatePropagation();
       if (code === 38) { // Up
-        e.preventDefault();
-        e.stopImmediatePropagation();
         selectedIndex = (selectedIndex - 1 + actionEls.length) % actionEls.length;
         updateSelection();
       } else if (code === 40) { // Down
-        e.preventDefault();
-        e.stopImmediatePropagation();
         selectedIndex = (selectedIndex + 1) % actionEls.length;
         updateSelection();
       } else if (code === 13) { // OK / Enter
-        e.preventDefault();
-        e.stopImmediatePropagation();
         if (actionEls[selectedIndex] && actionEls[selectedIndex]._tmAction) {
           actionEls[selectedIndex]._tmAction();
         }
       } else if (code === 10009 || code === 27) { // Return / Escape
-        e.preventDefault();
-        e.stopImmediatePropagation();
         closeSafeMode();
       }
       return;
@@ -531,36 +716,29 @@
     }
   }, true);
 
+  function isBenignError(msg) {
+    if (!msg) return true;
+    var s = String(msg);
+    if (s.indexOf('ResizeObserver') !== -1) return true;
+    if (s === 'Script error.') return true;
+    return false;
+  }
+
   // Automatic trigger 1: Uncaught JS error before UI becomes healthy
   window.addEventListener('error', function (ev) {
-    var msg = (ev && ev.message) ? ev.message : 'Uncaught error';
-    lastError = msg;
-    if (!isHealthy) {
-      openSafeMode('Startup JS crash');
-    }
+    if (isHealthy || isIntentionalExit) return;
+    // Ignore non-JS resource load errors (e.g. broken img/link)
+    if (!ev || !ev.message) return;
+    if (isBenignError(ev.message)) return;
+    lastError = ev.message;
+    openSafeMode('Startup JS crash');
   });
 
   window.addEventListener('unhandledrejection', function (ev) {
+    if (isHealthy || isIntentionalExit) return;
     var msg = (ev && ev.reason) ? String(ev.reason) : 'Unhandled promise rejection';
+    if (isBenignError(msg)) return;
     lastError = msg;
-    if (!isHealthy) {
-      openSafeMode('Startup promise crash');
-    }
+    openSafeMode('Startup promise crash');
   });
-
-  // Automatic trigger 2: Repeated failed boots on Tizen TV
-  if (isTizenEnv() && prevFails >= 2) {
-    window.addEventListener('DOMContentLoaded', function () {
-      openSafeMode('App failed to start ' + prevFails + ' times in a row');
-    });
-  }
-
-  // Automatic trigger 3: Startup hang watchdog (12s on Tizen TV)
-  if (isTizenEnv()) {
-    watchdogTimer = setTimeout(function () {
-      if (!isHealthy && !isOpen) {
-        openSafeMode('Startup watchdog timeout (UI/modules did not load within 12s)');
-      }
-    }, 12000);
-  }
 })();

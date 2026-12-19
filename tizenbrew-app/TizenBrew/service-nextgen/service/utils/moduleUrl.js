@@ -3,8 +3,9 @@
 const http = require('http');
 const https = require('https');
 
-const httpAgent = new http.Agent();
+const httpAgent = new http.Agent({ keepAlive: true });
 const httpsAgent = new https.Agent({
+    keepAlive: true,
     rejectUnauthorized: false
 });
 
@@ -64,10 +65,12 @@ function resolveModuleUrl(moduleFullName, filePath, options) {
     return opts.cacheBust ? appendCacheBuster(cdnUrl) : cdnUrl;
 }
 
-function getFetchOptions(moduleFullName) {
+function getFetchOptions(moduleFullName, timeoutMs) {
+    const timeout = typeof timeoutMs === 'number' ? timeoutMs : 8000;
     if (isGitHubModule(moduleFullName)) {
         return {
             agent: getAgent,
+            timeout: timeout,
             headers: {
                 'Cache-Control': 'no-cache, no-store, must-revalidate',
                 'Pragma': 'no-cache'
@@ -75,7 +78,8 @@ function getFetchOptions(moduleFullName) {
         };
     }
     return {
-        agent: getAgent
+        agent: getAgent,
+        timeout: timeout
     };
 }
 

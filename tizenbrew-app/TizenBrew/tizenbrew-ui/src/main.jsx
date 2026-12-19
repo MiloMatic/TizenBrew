@@ -4,25 +4,37 @@ import App from './app.jsx';
 import { GlobalStateProvider } from './components/ClientContext.jsx';
 import { init } from '@noriginmedia/norigin-spatial-navigation';
 
-init({
-    useGetBoundingClientRect: true
-});
+if (!window.__TM_APP_MOUNTED__) {
+    window.__TM_APP_MOUNTED__ = true;
 
-window.shouldDisableAutoLaunch = false;
+    init({
+        useGetBoundingClientRect: true
+    });
 
-try {
-    if (localStorage.getItem('userAgent')) {
-        tizen.websetting.setUserAgentString(localStorage.getItem('userAgent'));
-    }
-    tizen.tvinputdevice.registerKey("ColorF0Red");
-    tizen.tvinputdevice.registerKey("ColorF1Green");
-    tizen.tvinputdevice.registerKey("ColorF2Yellow");
-    tizen.tvinputdevice.registerKey("ColorF3Blue");
-} catch (e) {}
+    window.shouldDisableAutoLaunch = false;
 
-render(
-    <GlobalStateProvider>
-        <App />
-    </GlobalStateProvider>,
-    document.getElementById('app')
-);
+    try {
+        const savedUA = localStorage.getItem('userAgent');
+        if (savedUA && typeof tizen !== 'undefined' && tizen.websetting) {
+            tizen.websetting.setUserAgentString(savedUA);
+        }
+    } catch (e) {}
+
+    try {
+        if (typeof tizen !== 'undefined' && tizen.tvinputdevice) {
+            const keys = ['ColorF0Red', 'ColorF1Green', 'ColorF2Yellow', 'ColorF3Blue'];
+            for (let i = 0; i < keys.length; i++) {
+                try {
+                    tizen.tvinputdevice.registerKey(keys[i]);
+                } catch (err) {}
+            }
+        }
+    } catch (e) {}
+
+    render(
+        <GlobalStateProvider>
+            <App />
+        </GlobalStateProvider>,
+        document.getElementById('app')
+    );
+}

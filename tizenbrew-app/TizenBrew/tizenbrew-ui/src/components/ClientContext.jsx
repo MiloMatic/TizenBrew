@@ -31,7 +31,6 @@ function reducer(state, action) {
         case 'SET_SHARED_DATA':
             return { ...state, sharedData: action.payload };
         case 'SET_CLIENT':
-            if (state.client) return state;
             return { ...state, client: action.payload };
         case 'SET_CONNECTED':
             return { ...state, sharedData: { ...state.sharedData, connected: action.payload } };
@@ -39,6 +38,14 @@ function reducer(state, action) {
             return { ...state, sharedData: { ...state.sharedData, modules: action.payload } };
         case 'SET_DEBUG_STATUS':
             return { ...state, sharedData: { ...state.sharedData, debugStatus: action.payload } };
+        case 'MERGE_DEBUG_STATUS':
+            return {
+                ...state,
+                sharedData: {
+                    ...state.sharedData,
+                    debugStatus: { ...state.sharedData.debugStatus, ...action.payload }
+                }
+            };
         case 'SET_STATE':
             return { ...state, sharedData: { ...state.sharedData, state: action.payload } };
         case 'SET_ERROR':

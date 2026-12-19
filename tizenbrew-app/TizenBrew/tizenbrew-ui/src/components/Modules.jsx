@@ -102,12 +102,25 @@ export default function Modules() {
             return;
         }
 
+        if (!module || !module.appPath || module.isBroken) {
+            dispatch({
+                type: 'SHOW_TOAST',
+                payload: {
+                    message: t('errors.moduleNotFound', { moduleName: (module && (module.appName || module.fullName)) || 'Module' }),
+                    variant: 'error'
+                }
+            });
+            return;
+        }
+
         dispatch({ type: 'SET_LAUNCHING_MODULE', payload: module });
 
         try {
-            if (Array.isArray(module.keys)) {
+            if (Array.isArray(module.keys) && typeof tizen !== 'undefined' && tizen.tvinputdevice) {
                 for (let i = 0; i < module.keys.length; i++) {
-                    tizen.tvinputdevice.registerKey(module.keys[i]);
+                    try {
+                        tizen.tvinputdevice.registerKey(module.keys[i]);
+                    } catch (err) {}
                 }
             }
         } catch (e) {}
@@ -119,7 +132,14 @@ export default function Modules() {
 
         if (!module.evaluateScriptOnDocumentStart && module.appPath) {
             setTimeout(() => {
-                window.location.href = module.appPath;
+                if (typeof state.client.navigateToUrl === 'function') {
+                    state.client.navigateToUrl(module.appPath);
+                } else {
+                    if (typeof window.__TM_MARK_INTENTIONAL_EXIT__ === 'function') {
+                        window.__TM_MARK_INTENTIONAL_EXIT__();
+                    }
+                    window.location.href = module.appPath;
+                }
             }, 120);
         }
     }

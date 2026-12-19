@@ -4,6 +4,47 @@ import { GlobeAltIcon, CheckCircleIcon, ArrowUturnLeftIcon } from '@heroicons/re
 import { GlobalStateContext } from '../components/ClientContext.jsx';
 import FocusableCard from '../components/ui/FocusableCard.jsx';
 
+function exitAppIntentionally() {
+    if (typeof window.__TM_MARK_INTENTIONAL_EXIT__ === 'function') {
+        window.__TM_MARK_INTENTIONAL_EXIT__();
+    }
+    try {
+        tizen.application.getCurrentApplication().exit();
+    } catch (e) {}
+}
+
+function fetchDeviceUserAgent() {
+    return new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open('GET', 'http://127.0.0.1:8001/api/v2/', true);
+        xhr.timeout = 4000;
+        xhr.onload = () => {
+            try {
+                const apiData = JSON.parse(xhr.responseText);
+                const firmware = tizen.systeminfo.getCapability('http://tizen.org/custom/sw_version');
+                const model = tizen.systeminfo.getCapability('http://tizen.org/system/model_name');
+                const rawModel = apiData && apiData.device && apiData.device.model ? String(apiData.device.model) : '';
+                const parts = rawModel.split('_');
+                const chipsetModel = parts.length > 1 ? parts[1] : rawModel;
+                if (!chipsetModel) {
+                    return reject(new Error('Could not read TV chipset model'));
+                }
+                const deviceName = `_TV_${chipsetModel}`;
+                resolve(`${window.navigator.userAgent}, ${deviceName}/${firmware} (Samsung, ${model}, Wired)`);
+            } catch (e) {
+                reject(new Error('Failed to parse device API response'));
+            }
+        };
+        xhr.onerror = () => reject(new Error('Failed to contact TV device API'));
+        xhr.ontimeout = () => reject(new Error('Timed out contacting TV device API'));
+        try {
+            xhr.send();
+        } catch (e) {
+            reject(e);
+        }
+    });
+}
+
 const UserAgents = [
     {
         name: 'UE50MU7000',
@@ -17,24 +58,7 @@ const UserAgents = [
     },
     {
         name: 'settings.uaBasedOnDevice',
-        userAgent: () => {
-            const xhr = new XMLHttpRequest();
-            xhr.open("GET", "http://127.0.0.1:8001/api/v2/", false);
-            xhr.send();
-
-            let apiData = {};
-            try {
-                apiData = JSON.parse(xhr.responseText);
-            } catch (e) {
-                throw new Error('Failed to parse device API response');
-            }
-
-            const firmware = tizen.systeminfo.getCapability("http://tizen.org/custom/sw_version");
-            const model = tizen.systeminfo.getCapability("http://tizen.org/system/model_name");
-            const chipsetModel = apiData.device.model.split('_')[1];
-            const deviceName = `_TV_${chipsetModel}`;
-            return `${window.navigator.userAgent}, ${deviceName}/${firmware} (Samsung, ${model}, Wired)`;
-        }
+        userAgent: fetchDeviceUserAgent
     }
 ];
 
@@ -47,21 +71,7 @@ export default function UserAgentSettings() {
         activeUA = localStorage.getItem('userAgent');
     } catch (e) {}
 
-    function handleSelectUA(ua) {
-        let userAgent;
-        try {
-            userAgent = typeof ua.userAgent === 'function' ? ua.userAgent() : ua.userAgent;
-        } catch (e) {
-            dispatch({
-                type: 'SHOW_TOAST',
-                payload: {
-                    message: e.message || 'Could not detect device User-Agent.',
-                    variant: 'error'
-                }
-            });
-            return;
-        }
-
+    function openConfirmModal(ua, userAgent) {
         dispatch({
             type: 'OPEN_MODAL',
             payload: {
@@ -77,16 +87,31 @@ export default function UserAgentSettings() {
                             title: t('settings.useragent'),
                             message: t('settings.uaSetRelaunch'),
                             isAlert: true,
-                            onConfirm: () => {
-                                try {
-                                    tizen.application.getCurrentApplication().exit();
-                                } catch (e) {}
-                            }
+                            onConfirm: exitAppIntentionally
                         }
                     });
                 }
             }
         });
+    }
+
+    function handleSelectUA(ua) {
+        if (typeof ua.userAgent === 'function') {
+            Promise.resolve()
+                .then(() => ua.userAgent())
+                .then((resolvedUA) => openConfirmModal(ua, resolvedUA))
+                .catch((e) => {
+                    dispatch({
+                        type: 'SHOW_TOAST',
+                        payload: {
+                            message: (e && e.message) || 'Could not detect device User-Agent.',
+                            variant: 'error'
+                        }
+                    });
+                });
+            return;
+        }
+        openConfirmModal(ua, ua.userAgent);
     }
 
     function handleResetDefault() {
@@ -99,11 +124,7 @@ export default function UserAgentSettings() {
                 title: t('settings.default'),
                 message: t('settings.uaSetRelaunch'),
                 isAlert: true,
-                onConfirm: () => {
-                    try {
-                        tizen.application.getCurrentApplication().exit();
-                    } catch (e) {}
-                }
+                onConfirm: exitAppIntentionally
             }
         });
     }

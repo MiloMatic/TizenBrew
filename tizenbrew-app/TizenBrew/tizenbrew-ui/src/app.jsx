@@ -49,12 +49,24 @@ function AppShell() {
         }
     }, [state.toast, dispatch]);
 
+    // Safety timeout so LaunchingOverlay can never permanently lock the UI if navigation stalls
     useEffect(() => {
-        if (!window.setClient) {
-            startService(context);
-            window.setClient = true;
+        if (state.sharedData.launchingModule) {
+            const timer = setTimeout(() => {
+                dispatch({ type: 'SET_LAUNCHING_MODULE', payload: null });
+            }, 10000);
+            return () => clearTimeout(timer);
         }
-    }, []);
+    }, [state.sharedData.launchingModule, dispatch]);
+
+    useEffect(() => {
+        const client = new Client(dispatch);
+        dispatch({ type: 'SET_CLIENT', payload: client });
+        return () => {
+            client.destroy();
+            dispatch({ type: 'SET_CLIENT', payload: null });
+        };
+    }, [dispatch]);
 
     // Global Samsung TV remote & keyboard shortcuts
     useEffect(() => {
@@ -70,6 +82,11 @@ function AppShell() {
             // Return (Tizen 10009) or Escape (27)
             if (e.keyCode === 10009 || e.keyCode === 27) {
                 e.preventDefault();
+                if (state.sharedData.launchingModule) {
+                    dispatch({ type: 'SET_LAUNCHING_MODULE', payload: null });
+                    setFocus('sn:focusable-item-1');
+                    return;
+                }
                 if (state.modal) {
                     dispatch({ type: 'CLOSE_MODAL' });
                     setFocus('sn:focusable-item-1');
@@ -78,9 +95,16 @@ function AppShell() {
                 const path = location.path || window.location.pathname;
                 const isRoot = path === BASE_PATH || path === `${BASE_PATH}/` || path === '/tizenbrew-ui/dist/' || path === '/';
                 if (!isRoot) {
-                    history.back();
+                    if (window.history && window.history.length > 1) {
+                        window.history.back();
+                    } else {
+                        location.route(BASE_PATH);
+                    }
                     setTimeout(() => setFocus('sn:focusable-item-1'), 50);
                 } else if (e.keyCode === 10009) {
+                    if (typeof window.__TM_MARK_INTENTIONAL_EXIT__ === 'function') {
+                        window.__TM_MARK_INTENTIONAL_EXIT__();
+                    }
                     try {
                         tizen.application.getCurrentApplication().exit();
                     } catch (err) {}
@@ -88,7 +112,7 @@ function AppShell() {
                 return;
             }
 
-            if (isTyping || state.modal) return;
+            if (isTyping || state.modal || state.sharedData.launchingModule) return;
 
             // Samsung TV Color Keys: Red (403), Green (404), Yellow (405), Blue (406)
             if (e.keyCode === 403) {
@@ -104,7 +128,7 @@ function AppShell() {
 
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [state.modal, state.client, location, dispatch]);
+    }, [state.modal, state.client, state.sharedData.launchingModule, location, dispatch]);
 
     return (
         <div className="tm-app-bg h-screen w-screen flex flex-col overflow-hidden text-slate-100">
@@ -149,59 +173,4 @@ export default function App() {
             </LocationProvider>
         </ErrorBoundary>
     );
-}
-
-function startService(context) {
-    let testWS;
-    try {
-        testWS = new WebSocket('ws://localhost:8081');
-    } catch (e) {
-        return;
-    }
-
-    const earlyMessages = [];
-    testWS.onmessage = (event) => {
-        earlyMessages.push(event);
-    };
-
-    testWS.onerror = () => {
-        try {
-            if (typeof tizen === 'undefined') return;
-            const pkgId = tizen.application.getCurrentApplication().appInfo.packageId;
-            const serviceId = pkgId + ".StandaloneService";
-
-            tizen.application.launchAppControl(
-                new tizen.ApplicationControl("http://tizen.org/appcontrol/operation/service"),
-                serviceId,
-                function () {
-                    context.dispatch({
-                        type: 'SET_STATE',
-                        payload: 'service.started'
-                    });
-                    window.location.reload();
-                },
-                function (e) {
-                    context.dispatch({
-                        type: 'SET_ERROR',
-                        payload: {
-                            message: `Launch Service failed: ${e.message}`,
-                            disappear: false
-                        }
-                    });
-                }
-            );
-        } catch (err) {}
-    };
-
-    testWS.onopen = () => {
-        context.dispatch({
-            type: 'SET_STATE',
-            payload: 'service.alreadyRunning'
-        });
-
-        context.dispatch({
-            type: 'SET_CLIENT',
-            payload: new Client(context, testWS, earlyMessages)
-        });
-    };
 }

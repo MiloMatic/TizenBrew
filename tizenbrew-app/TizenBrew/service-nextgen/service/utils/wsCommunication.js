@@ -1,11 +1,26 @@
+"use strict";
+
 class Connection {
     constructor(connection) {
         this.connection = connection;
         this.isReady = false;
     }
 
+    isOpen() {
+        return Boolean(this.connection && this.connection.readyState === 1);
+    }
+
     send(data) {
-        this.connection.send(JSON.stringify(data));
+        if (!this.isOpen()) {
+            return false;
+        }
+        try {
+            this.connection.send(JSON.stringify(data));
+            return true;
+        } catch (e) {
+            console.error('WebSocket send failed:', e && e.message ? e.message : e);
+            return false;
+        }
     }
 
     Event(event, payload) {

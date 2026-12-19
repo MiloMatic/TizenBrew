@@ -5,11 +5,28 @@ const fetch = require('node-fetch');
 const { resolveModuleUrl, getFetchOptions } = require('./moduleUrl.js');
 
 function startService(mdl, services) {
-    let sandbox = {};
+    if (!mdl || !mdl.fullName || !mdl.serviceFile) {
+        return;
+    }
+
+    // Prevent launching duplicate concurrent fetches for the same service
+    const existing = services.get(mdl.fullName);
+    if (existing && (existing.isLoading || !existing.hasCrashed)) {
+        return;
+    }
+
+    services.set(mdl.fullName, {
+        context: null,
+        isLoading: true,
+        hasCrashed: false,
+        error: null
+    });
+
+    const sandbox = {};
+    const disAllowed = ['services', 'module', 'global', 'inDebug', 'currentClient', 'currentModule'];
 
     Object.getOwnPropertyNames(global).forEach(prop => {
-        const disAllowed = ['services', 'module', 'global', 'inDebug', 'currentClient', 'currentModule'];
-        // Node.js v4.4.3 does not have Array.prototype.includes...
+        // Node.js v4.4.3 does not have Array.prototype.includes
         if (disAllowed.indexOf(prop) >= 0) return;
         sandbox[prop] = global[prop];
     });
@@ -18,36 +35,40 @@ function startService(mdl, services) {
     sandbox['tizen'] = global.tizen;
     sandbox['module'] = { exports: {} };
 
-    fetch(resolveModuleUrl(mdl.fullName, mdl.serviceFile), getFetchOptions(mdl.fullName))
+    fetch(resolveModuleUrl(mdl.fullName, mdl.serviceFile), getFetchOptions(mdl.fullName, 10000))
         .then(res => {
             if (!res.ok) throw new Error(`HTTP ${res.status}`);
             return res.text();
         })
         .then(script => {
+            const ctx = vm.createContext(sandbox);
             services.set(mdl.fullName, {
-                context: vm.createContext(sandbox),
+                context: ctx,
+                isLoading: false,
                 hasCrashed: false,
                 error: null
             });
 
             try {
-                vm.runInContext(script, services.get(mdl.fullName).context);
+                vm.runInContext(script, ctx);
             } catch (e) {
-                services.get(mdl.fullName).hasCrashed = true;
-                services.get(mdl.fullName).error = e;
+                console.error(`Service ${mdl.fullName} crashed:`, e && e.message ? e.message : e);
+                services.set(mdl.fullName, {
+                    context: ctx,
+                    isLoading: false,
+                    hasCrashed: true,
+                    error: e && e.message ? e.message : String(e)
+                });
             }
         })
         .catch(e => {
-            if (services.has(mdl.fullName)) {
-                services.get(mdl.fullName).hasCrashed = true;
-                services.get(mdl.fullName).error = e;
-            } else {
-                services.set(mdl.fullName, {
-                    context: null,
-                    hasCrashed: true,
-                    error: e
-                });
-            }
+            console.error(`Failed to fetch service ${mdl.fullName}:`, e && e.message ? e.message : e);
+            services.set(mdl.fullName, {
+                context: null,
+                isLoading: false,
+                hasCrashed: true,
+                error: e && e.message ? e.message : String(e)
+            });
         });
 }
 

@@ -15,9 +15,9 @@ function safeCapability(key, fallback = 'Unavailable') {
 
 function safeAppVersion() {
     try {
-        return tizen.application.getCurrentApplication().appInfo.version || '2.1.2';
+        return tizen.application.getCurrentApplication().appInfo.version || '2.1.3';
     } catch (e) {
-        return '2.1.2';
+        return '2.1.3';
     }
 }
 

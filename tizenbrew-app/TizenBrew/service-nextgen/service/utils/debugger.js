@@ -5,9 +5,10 @@ const fetch = require('node-fetch');
 const { Events } = require('./wsCommunication.js');
 const { readConfig } = require('./configuration.js');
 const { isGitHubModule, resolveModuleUrl, getFetchOptions } = require('./moduleUrl.js');
-const WebSocket = require('ws');
 
 const modulesCache = new Map();
+let activeCdpClient = null;
+let activeCdpSessionId = 0;
 
 function clearModulesCache(fullName) {
     if (fullName) {
@@ -17,7 +18,29 @@ function clearModulesCache(fullName) {
     }
 }
 
+function isValidHostIp(ip) {
+    return typeof ip === 'string' && ip.length > 0 && ip !== '0.0.0.0' && ip !== 'null' && ip !== 'undefined';
+}
+
+function closeActiveClient() {
+    if (activeCdpClient) {
+        const old = activeCdpClient;
+        activeCdpClient = null;
+        try {
+            old.close();
+        } catch (e) {}
+    }
+}
+
+function getActiveClient() {
+    return activeCdpClient;
+}
+
 function getModuleScript(mdl) {
+    if (!mdl || !mdl.fullName || !mdl.mainFile) {
+        return Promise.reject(new Error('Invalid module script metadata'));
+    }
+
     const cached = modulesCache.get(mdl.fullName);
     const hasFreshVersionCache = cached && cached.version === (mdl.version || '') && !isGitHubModule(mdl.fullName);
     if (hasFreshVersionCache) {
@@ -28,7 +51,7 @@ function getModuleScript(mdl) {
         return Promise.resolve(cached.code);
     }
 
-    return fetch(resolveModuleUrl(mdl.fullName, mdl.mainFile), getFetchOptions(mdl.fullName))
+    return fetch(resolveModuleUrl(mdl.fullName, mdl.mainFile), getFetchOptions(mdl.fullName, 10000))
         .then(res => {
             if (!res.ok) throw new Error(`HTTP ${res.status}`);
             return res.text();
@@ -49,116 +72,305 @@ function getModuleScript(mdl) {
         });
 }
 
-function startDebugging(port, queuedEvents, clientConn, ip, mdl, inDebug, appControlData, isAnotherApp, attempts) {
-    if (!attempts) attempts = 1;
-    if (!isAnotherApp) inDebug.tizenDebug = true;
+function addDocumentStartScript(client, code) {
+    if (!client || !client.Page) {
+        return Promise.reject(new Error('CDP Page domain unavailable'));
+    }
+
+    const tryLegacy = () => {
+        if (typeof client.Page.addScriptToEvaluateOnLoad === 'function') {
+            return client.Page.addScriptToEvaluateOnLoad({ scriptSource: code });
+        }
+        return Promise.reject(new Error('No document-start script API available'));
+    };
+
+    if (typeof client.Page.addScriptToEvaluateOnNewDocument === 'function') {
+        return Promise.resolve()
+            .then(() => client.Page.addScriptToEvaluateOnNewDocument({ source: code }))
+            .catch(() => tryLegacy());
+    }
+
+    return tryLegacy();
+}
+
+function prepareDocumentStartModule(mdl, getMainWsConn, debugSession) {
+    if (!mdl || !mdl.fullName || !mdl.evaluateScriptOnDocumentStart) {
+        return;
+    }
+
+    const client = activeCdpClient;
+    const sendLaunch = () => {
+        sendClientInformation(
+            getMainWsConn,
+            { type: Events.LaunchModule, payload: mdl.fullName },
+            debugSession ? debugSession.id : activeCdpSessionId,
+            debugSession
+        );
+    };
+
+    if (!client) {
+        sendLaunch();
+        return;
+    }
+
+    getModuleScript(mdl)
+        .then(modFile => addDocumentStartScript(client, modFile))
+        .then(() => {
+            sendLaunch();
+        })
+        .catch(err => {
+            console.error('Failed to prepare document-start script:', err && err.message ? err.message : err);
+            const alertExpr = `alert("Failed to load module: '${mdl.fullName}'. Please relaunch TizenMilo to try again.")`;
+            addDocumentStartScript(client, alertExpr).catch(() => {});
+            sendLaunch();
+        });
+}
+
+function resetModuleState(mdl) {
+    if (!mdl) return;
+    mdl.fullName = '';
+    mdl.name = '';
+    mdl.version = '';
+    mdl.launchId = 0;
+    mdl.appPath = '';
+    mdl.moduleType = '';
+    mdl.packageType = '';
+    mdl.serviceFile = '';
+    mdl.mainFile = '';
+    mdl.evaluateScriptOnDocumentStart = false;
+}
+
+function sendClientInformation(getMainWsConn, data, sessionId, debugSession, retries) {
+    const attempt = retries || 0;
+    if (debugSession && sessionId && sessionId !== debugSession.id) {
+        return;
+    }
+
+    const clientConnection = typeof getMainWsConn === 'function' ? getMainWsConn() : null;
+    if (!clientConnection || !clientConnection.isOpen() || !clientConnection.isReady) {
+        if (attempt >= 200) {
+            console.error('Timed out waiting for main UI WebSocket to become ready');
+            return;
+        }
+        setTimeout(() => {
+            sendClientInformation(getMainWsConn, data, sessionId, debugSession, attempt + 1);
+        }, 50);
+        return;
+    }
+
+    setTimeout(() => {
+        if (debugSession && sessionId && sessionId !== debugSession.id) {
+            return;
+        }
+        const liveConn = typeof getMainWsConn === 'function' ? getMainWsConn() : null;
+        if (liveConn && liveConn.isOpen()) {
+            liveConn.send(data);
+        }
+    }, 60);
+}
+
+function startDebugging(options, attempts) {
+    const {
+        port,
+        ip,
+        mdl,
+        inDebug,
+        appControlData,
+        debugSession,
+        getMainWsConn,
+        isAnotherApp,
+        sessionId
+    } = options;
+
+    const currentAttempt = attempts || 1;
+    const maxAttempts = 30;
+
+    // Abort if a newer debug launch session has superseded this one
+    if (!isAnotherApp && debugSession && sessionId && sessionId !== debugSession.id) {
+        return;
+    }
+
+    if (!isAnotherApp) {
+        inDebug.tizenDebug = true;
+    }
+
+    // Alternate between tvIP and 127.0.0.1 if tvIP fails to connect
+    const primaryHost = isValidHostIp(ip) ? ip : '127.0.0.1';
+    const targetHost = (primaryHost !== '127.0.0.1' && currentAttempt % 2 === 0) ? '127.0.0.1' : primaryHost;
+
+    const scheduleRetry = (err) => {
+        if (!isAnotherApp && debugSession && sessionId && sessionId !== debugSession.id) {
+            return;
+        }
+
+        if (currentAttempt >= maxAttempts) {
+            console.error('CDP failed after max attempts:', err && err.message ? err.message : err);
+            if (!isAnotherApp) {
+                inDebug.tizenDebug = false;
+                inDebug.webDebug = false;
+                inDebug.appDebug = false;
+                inDebug.rwiDebug = false;
+                if (debugSession && debugSession.id === sessionId) {
+                    debugSession.state = 'idle';
+                    if (debugSession.watchdogTimer) {
+                        clearTimeout(debugSession.watchdogTimer);
+                        debugSession.watchdogTimer = null;
+                    }
+                }
+                const conn = typeof getMainWsConn === 'function' ? getMainWsConn() : null;
+                if (conn && conn.isOpen()) {
+                    conn.send({ type: Events.Error, payload: 'Failed to connect to the debugger' });
+                }
+            }
+            return;
+        }
+
+        const retryDelay = currentAttempt <= 10 ? 250 : 400;
+        setTimeout(() => startDebugging(options, currentAttempt + 1), retryDelay);
+    };
+
     try {
-        CDP({ port, host: ip, local: true }, (client) => {
-            client.Runtime.enable();
-            client.Debugger.enable();
+        CDP({ port, host: targetHost, local: true }, (client) => {
+            if (!isAnotherApp && debugSession && sessionId && sessionId !== debugSession.id) {
+                try {
+                    client.close();
+                } catch (e) {}
+                return;
+            }
+
+            if (!isAnotherApp) {
+                closeActiveClient();
+                activeCdpClient = client;
+                activeCdpSessionId = sessionId || 0;
+                if (debugSession) {
+                    debugSession.state = 'attached';
+                    if (debugSession.watchdogTimer) {
+                        clearTimeout(debugSession.watchdogTimer);
+                        debugSession.watchdogTimer = null;
+                    }
+                }
+            }
+
+            try {
+                const rtRes = client.Runtime.enable();
+                if (rtRes && typeof rtRes.catch === 'function') rtRes.catch(() => {});
+            } catch (e) {}
+
+            try {
+                if (client.Page && typeof client.Page.enable === 'function') {
+                    const pgRes = client.Page.enable();
+                    if (pgRes && typeof pgRes.catch === 'function') pgRes.catch(() => {});
+                }
+            } catch (e) {}
 
             client.on('Runtime.executionContextCreated', (msg) => {
-                if (!mdl.evaluateScriptOnDocumentStart && mdl.name !== '') {
-                    getModuleScript(mdl).then(modFile => {
-                        client.Runtime.evaluate({ expression: modFile, contextId: msg.context.id });
-                    }).catch(() => {
-                        client.Runtime.evaluate({ expression: `alert("Failed to load module: '${mdl.fullName}'. Please relaunch TizenBrew to try again.")`, contextId: msg.context.id });
-                    });
-                } else if (mdl.name !== '' && mdl.evaluateScriptOnDocumentStart) {
-                    const clientConnection = clientConn.get('wsConn');
-                    getModuleScript(mdl).then(modFile => {
-                        sendClientInformation(clientConn, clientConnection.Event(Events.LaunchModule, mdl.name));
-                        client.Page.addScriptToEvaluateOnNewDocument({ expression: modFile });
-                    }).catch(() => {
-                        sendClientInformation(clientConn, clientConnection.Event(Events.LaunchModule, mdl.name));
-                        client.Page.addScriptToEvaluateOnNewDocument({ expression: `alert("Failed to load module: '${mdl.fullName}'. Please relaunch TizenBrew to try again.")` });
-                    });
+                if (!mdl || mdl.name === '' || mdl.packageType !== 'mods' || !mdl.mainFile) {
+                    return;
+                }
+
+                // Skip non-default worlds and avoid injecting external web mods into TizenMilo's own file:// UI
+                const ctx = msg && msg.context;
+                if (!ctx || typeof ctx.id === 'undefined') return;
+                if (ctx.auxData && ctx.auxData.isDefault === false) return;
+                if (mdl.appPath && mdl.appPath.indexOf('http') === 0 && ctx.origin && ctx.origin.indexOf('file://') === 0) {
+                    return;
+                }
+
+                if (!mdl.evaluateScriptOnDocumentStart) {
+                    getModuleScript(mdl)
+                        .then(modFile => {
+                            const evalRes = client.Runtime.evaluate({ expression: modFile, contextId: ctx.id });
+                            if (evalRes && typeof evalRes.catch === 'function') evalRes.catch(() => {});
+                        })
+                        .catch(() => {
+                            const alertRes = client.Runtime.evaluate({
+                                expression: `alert("Failed to load module: '${mdl.fullName}'. Please relaunch TizenMilo to try again.")`,
+                                contextId: ctx.id
+                            });
+                            if (alertRes && typeof alertRes.catch === 'function') alertRes.catch(() => {});
+                        });
                 }
             });
 
             client.on('disconnect', () => {
                 if (isAnotherApp) return;
 
+                if (activeCdpClient === client) {
+                    activeCdpClient = null;
+                }
+
+                // CRITICAL: Do NOT clobber state if a newer debug session has already started!
+                if (debugSession && sessionId && sessionId !== debugSession.id) {
+                    return;
+                }
+
                 inDebug.tizenDebug = false;
                 inDebug.webDebug = false;
                 inDebug.appDebug = false;
                 inDebug.rwiDebug = false;
+                if (debugSession) {
+                    debugSession.state = 'idle';
+                }
 
-                mdl.fullName = '';
-                mdl.name = '';
-                mdl.version = '';
-                mdl.launchId = 0;
-                mdl.appPath = '';
-                mdl.moduleType = '';
-                mdl.packageType = '';
-                mdl.serviceFile = '';
-                mdl.mainFile = '';
+                resetModuleState(mdl);
             });
 
             if (!isAnotherApp) {
-                const clientConnection = clientConn.get('wsConn');
-                if (appControlData.module) {
-                    const data = clientConnection.Event(Events.CanLaunchModules, {
+                inDebug.tizenDebug = true;
+                inDebug.webDebug = true;
+                inDebug.appDebug = true;
+
+                if (appControlData && appControlData.module) {
+                    const payload = {
                         type: 'appControl',
                         module: appControlData.module,
                         args: appControlData.args
-                    });
-                    sendClientInformation(clientConn, data);
+                    };
+                    // Clear shared appControlData properly so subsequent launches don't replay it
+                    appControlData.module = null;
+                    appControlData.args = null;
+                    sendClientInformation(
+                        getMainWsConn,
+                        { type: Events.CanLaunchModules, payload },
+                        sessionId,
+                        debugSession
+                    );
                 } else {
                     const config = readConfig();
                     if (config.autoLaunchModule) {
-                        const data = clientConnection.Event(Events.CanLaunchModules, {
-                            type: 'autolaunch',
-                            module: config.autoLaunchModule
-                        });
-
-                        sendClientInformation(clientConn, data);
-
+                        sendClientInformation(
+                            getMainWsConn,
+                            {
+                                type: Events.CanLaunchModules,
+                                payload: {
+                                    type: 'autolaunch',
+                                    module: config.autoLaunchModule
+                                }
+                            },
+                            sessionId,
+                            debugSession
+                        );
                     } else {
-                        const data = clientConnection.Event(Events.CanLaunchModules, null);
-                        sendClientInformation(clientConn, data);
+                        sendClientInformation(
+                            getMainWsConn,
+                            { type: Events.CanLaunchModules, payload: null },
+                            sessionId,
+                            debugSession
+                        );
                     }
                 }
             }
-            if (!isAnotherApp) {
-                inDebug.webDebug = true;
-                inDebug.appDebug = true;
-            }
-            appControlData = null;
         }).on('error', (err) => {
-            if (attempts >= 15) {
-                if (!isAnotherApp) {
-                    clientConn.send(clientConn.Event(Events.Error, 'Failed to connect to the debugger'));
-                    inDebug.tizenDebug = false;
-                    return;
-                } else return;
-            }
-            attempts++;
-            setTimeout(() => startDebugging(port, queuedEvents, clientConn, ip, mdl, inDebug, appControlData, isAnotherApp, attempts), 250)
+            scheduleRetry(err);
         });
     } catch (e) {
-        if (attempts >= 15) {
-            if (!isAnotherApp) {
-                clientConn.send(clientConn.Event(Events.Error, 'Failed to connect to the debugger'));
-                inDebug.tizenDebug = false;
-                return;
-            } else return;
-        }
-        attempts++;
-        setTimeout(() => startDebugging(port, queuedEvents, clientConn, ip, mdl, inDebug, appControlData, isAnotherApp, attempts), 750)
-        return;
+        scheduleRetry(e);
     }
-}
-
-function sendClientInformation(clientConn, data) {
-    const clientConnection = clientConn.get('wsConn');
-    if ((clientConnection && clientConnection.connection && (clientConnection.connection.readyState !== WebSocket.OPEN && !clientConnection.isReady)) || !clientConnection) {
-        return setTimeout(() => sendClientInformation(clientConn, data), 50);
-    }
-    setTimeout(() => {
-        clientConnection.send(data);
-    }, 100);
 }
 
 startDebugging.clearModulesCache = clearModulesCache;
+startDebugging.prepareDocumentStartModule = prepareDocumentStartModule;
+startDebugging.closeActiveClient = closeActiveClient;
+startDebugging.getActiveClient = getActiveClient;
+
 module.exports = startDebugging;
